@@ -1,0 +1,102 @@
+import type { Candle, Timeframe } from '@sm/shared';
+
+const BASE_URL = 'https://fapi.binance.com';
+/** Above this used weight (of 2400/min) requests wait for the next minute. */
+const WEIGHT_SOFT_LIMIT = 1800;
+const MINUTE = 60_000;
+
+export class RateLimitError extends Error {
+  constructor(readonly retryAt: number) {
+    super(`Binance rate limit, retry at ${new Date(retryAt).toISOString()}`);
+    this.name = 'RateLimitError';
+  }
+}
+
+export function klinesWeight(limit: number): number {
+  if (limit < 100) return 1;
+  if (limit < 500) return 2;
+  if (limit <= 1000) return 5;
+  return 10;
+}
+
+export interface BinanceRestOptions {
+  fetch?: typeof fetch;
+  now?: () => number;
+  baseUrl?: string;
+}
+
+type RawKline = [number, string, string, string, string, string, number, ...unknown[]];
+
+export class BinanceRest {
+  private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
+  private readonly baseUrl: string;
+  private weight = 0;
+  private weightMinute = 0;
+  private pausedTill = 0;
+
+  constructor(opts: BinanceRestOptions = {}) {
+    this.fetchFn = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    this.now = opts.now ?? Date.now;
+    this.baseUrl = opts.baseUrl ?? BASE_URL;
+  }
+
+  get usedWeight(): number {
+    return this.weight;
+  }
+
+  get pausedUntil(): number {
+    return this.now() < this.pausedTill ? this.pausedTill : 0;
+  }
+
+  async fetchKlines(
+    symbol: string,
+    tf: Timeframe,
+    opts: { limit?: number; startTime?: number; endTime?: number } = {},
+  ): Promise<Candle[]> {
+    const params = new URLSearchParams({ symbol, interval: tf, limit: String(opts.limit ?? 500) });
+    if (opts.startTime !== undefined) params.set('startTime', String(opts.startTime));
+    if (opts.endTime !== undefined) params.set('endTime', String(opts.endTime));
+    const rows = await this.get<RawKline[]>(`/fapi/v1/klines?${params}`);
+    const now = this.now();
+    return rows.map((k) => ({
+      time: k[0],
+      open: Number(k[1]),
+      high: Number(k[2]),
+      low: Number(k[3]),
+      close: Number(k[4]),
+      volume: Number(k[5]),
+      closed: k[6] < now,
+    }));
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    const paused = this.pausedUntil;
+    if (paused) throw new RateLimitError(paused);
+    await this.waitForWeight();
+
+    const res = await this.fetchFn(`${this.baseUrl}${path}`);
+    const used = res.headers.get('x-mbx-used-weight-1m');
+    if (used !== null) {
+      this.weight = Number(used);
+      this.weightMinute = Math.floor(this.now() / MINUTE);
+    }
+    if (res.status === 429 || res.status === 418) {
+      const retryAfter = Number(res.headers.get('retry-after') ?? '60');
+      this.pausedTill = this.now() + retryAfter * 1000;
+      throw new RateLimitError(this.pausedTill);
+    }
+    if (!res.ok) throw new Error(`Binance ${res.status} for ${path}: ${await res.text()}`);
+    return (await res.json()) as T;
+  }
+
+  private async waitForWeight(): Promise<void> {
+    if (this.weight <= WEIGHT_SOFT_LIMIT) return;
+    const now = this.now();
+    if (Math.floor(now / MINUTE) === this.weightMinute) {
+      const wait = (this.weightMinute + 1) * MINUTE - now;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    this.weight = 0;
+  }
+}
