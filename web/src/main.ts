@@ -3,6 +3,7 @@ import { fetchChart } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
+import { loadLayerState, renderLayerControls } from './ui/layers.ts';
 import { ServerSocket } from './ws.ts';
 import './styles.css';
 
@@ -30,34 +31,47 @@ const state = loadState();
 const view = new ChartView(document.getElementById('chart')!);
 const socket = new ServerSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
+const layerState = loadLayerState();
+view.setLayers(layerState.layers);
+
 const controller = new ChartController({
   fetchChart,
   view,
-  subscribe: (symbol, tf) => socket.send({ type: 'subscribeChart', symbol, tf }),
+  subscribe: (symbol, tf, htf) => socket.send({ type: 'subscribeChart', symbol, tf, htf }),
 });
 
-const header = new Header(document.getElementById('header')!, {
-  onSymbol: (symbol) => open(symbol, state.tf),
-  onTimeframe: (tf) => open(state.symbol, tf),
+const headerEl = document.getElementById('header')!;
+/** The chart last asked for, so quick successive clicks build on each other rather than on what loaded. */
+const target = () => controller.requested ?? state;
+const header = new Header(headerEl, {
+  onSymbol: (symbol) => open(symbol, target().tf),
+  onTimeframe: (tf) => open(target().symbol, tf),
+});
+renderLayerControls(headerEl, layerState, (s, htfChanged) => {
+  view.setLayers(s.layers);
+  if (htfChanged) void open(target().symbol, target().tf);
 });
 
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
   header.setError('');
   try {
-    await controller.openChart(symbol, tf);
+    await controller.openChart(symbol, tf, layerState.htf);
+    const shown = controller.shown;
+    if (shown?.symbol !== symbol || shown.tf !== tf) return; // superseded by a later request
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);
   } catch (err) {
     header.setError(err instanceof Error ? err.message : String(err));
     header.show(state.symbol, state.tf);
-    if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf);
+    if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf, layerState.htf);
   }
 }
 
 socket.onMessage((msg) => {
   if (msg.type === 'bar') controller.onBar(msg);
+  else if (msg.type === 'markup') controller.onMarkup(msg);
   else if (msg.type === 'status') header.setStatus(msg.status);
 });
 socket.onDisconnect(() => header.setStatus('server_down'));
