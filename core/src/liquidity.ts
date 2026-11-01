@@ -5,7 +5,9 @@ const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 /** 1970-01-01 was a Thursday; shifting by 3 days makes weeks start on Monday. */
 const weekOf = (time: number) => Math.floor((Math.floor(time / DAY) + 3) / 7);
+const weekStart = (week: number) => (week * 7 - 3) * DAY;
 const dayOf = (time: number) => Math.floor(time / DAY);
+const dayStart = (day: number) => day * DAY;
 
 type Side = 'upper' | 'lower';
 
@@ -21,8 +23,8 @@ export function findLiquidity(
     ...equalPools(candles, swings, atrValues, opts.eqTolAtr, 'upper'),
     ...equalPools(candles, swings, atrValues, opts.eqTolAtr, 'lower'),
   ];
-  if (opts.tfMs < DAY) pools.push(...periodPools(candles, dayOf, 'PDH', 'PDL'));
-  if (opts.tfMs < WEEK) pools.push(...periodPools(candles, weekOf, 'PWH', 'PWL'));
+  if (opts.tfMs < DAY) pools.push(...periodPools(candles, dayOf, dayStart, 'PDH', 'PDL'));
+  if (opts.tfMs < WEEK) pools.push(...periodPools(candles, weekOf, weekStart, 'PWH', 'PWL'));
 
   const out: LiquidityPool[] = [];
   for (const { from, ...pool } of pools) {
@@ -92,14 +94,16 @@ function equalPools(
   return pools;
 }
 
-/** High/low of the period before the one containing the last candle. */
+/** High/low of the period before the one containing the last candle; only if that period is fully in the window. */
 function periodPools(
   candles: readonly Candle[],
   periodOf: (time: number) => number,
+  periodStart: (period: number) => number,
   highKind: 'PDH' | 'PWH',
   lowKind: 'PDL' | 'PWL',
 ): (LiquidityPool & { from: number })[] {
   const target = periodOf(candles[candles.length - 1].time) - 1;
+  if (candles[0].time > periodStart(target)) return [];
   let hi = -1;
   let lo = -1;
   let end = -1;

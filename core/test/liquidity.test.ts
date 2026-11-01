@@ -61,10 +61,26 @@ test('no daily pools on 1d timeframe', () => {
   expect(pools(candles, DAY).filter((p) => p.kind === 'PDH' || p.kind === 'PDL')).toEqual([]);
 });
 
+const MONDAY = 4 * DAY; // 1970-01-05
+
 test('previous week high/low', () => {
-  // 1970-01-01 is a Thursday; days 0-3 are in the first week, days 4-10 in the next (Mon 1970-01-05).
-  const rows: Array<[number, number, number, number]> = Array.from({ length: 11 }, () => [5, 6, 4, 5]);
+  // Days from Monday 1970-01-05: a full week, then 3 days of the next one.
+  const rows: Array<[number, number, number, number]> = Array.from({ length: 10 }, () => [5, 6, 4, 5]);
   rows[1] = [5, 30, 4, 5];
-  const weekly = pools(bars(rows, DAY), HOUR * 4).filter((p) => p.kind === 'PWH');
-  expect(weekly).toEqual([{ kind: 'PWH', price: 30, times: [DAY], status: 'open' }]);
+  const candles = bars(rows, DAY).map((c) => ({ ...c, time: c.time + MONDAY }));
+  const weekly = pools(candles, HOUR * 4).filter((p) => p.kind === 'PWH');
+  expect(weekly).toEqual([{ kind: 'PWH', price: 30, times: [MONDAY + DAY], status: 'open' }]);
+});
+
+test('no weekly pools when the previous week is only partly in the window', () => {
+  // Starts on Thursday: the previous week's Mon–Wed are missing.
+  const rows: Array<[number, number, number, number]> = Array.from({ length: 11 }, () => [5, 6, 4, 5]);
+  expect(pools(bars(rows, DAY), HOUR * 4).filter((p) => p.kind === 'PWH' || p.kind === 'PWL')).toEqual([]);
+});
+
+test('no daily pools when the previous day is only partly in the window', () => {
+  // 1m candles from 22:00 of day 0 to 01:00 of day 1.
+  const rows: Array<[number, number, number, number]> = Array.from({ length: 180 }, () => [5, 6, 4, 5]);
+  const candles = bars(rows, 60_000).map((c) => ({ ...c, time: c.time + DAY - 2 * HOUR }));
+  expect(pools(candles).filter((p) => p.kind === 'PDH' || p.kind === 'PDL')).toEqual([]);
 });
