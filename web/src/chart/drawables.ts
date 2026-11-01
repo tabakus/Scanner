@@ -1,15 +1,21 @@
 import type { Markup, Zone } from '@sm/shared';
 
-export type LayerId = 'levels' | 'structure' | 'ob' | 'fvg' | 'liquidity' | 'fib';
+export type LayerId = 'levels' | 'structure' | 'structureInternal' | 'ob' | 'fvg' | 'liquidity' | 'fib';
 
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'levels', label: 'Уровни' },
   { id: 'structure', label: 'BOS/CHoCH' },
+  { id: 'structureInternal', label: 'Внутр. BOS' },
   { id: 'ob', label: 'OB' },
   { id: 'fvg', label: 'FVG' },
-  { id: 'liquidity', label: 'Ликвидность' },
+  { id: 'liquidity', label: 'Снятия $' },
   { id: 'fib', label: 'Фибо' },
 ];
+
+/** Layers on by default: everything except the noisy internal structure. */
+export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(
+  LAYERS.map((l) => l.id).filter((id) => id !== 'structureInternal'),
+);
 
 /** Something to draw on the chart. `t2 = null` extends to the right edge. Times in ms. */
 export type Drawable =
@@ -36,12 +42,15 @@ const rgba = ([r, g, b]: RGB, a: number) => `rgba(${r},${g},${b},${+a.toFixed(4)
 const fmtTime = (t: number) =>
   new Date(t).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-/** Converts markup into drawables for the enabled layers. HTF markup: levels/OB/FVG only, half opacity. */
+/**
+ * Converts markup into drawables for the enabled layers. HTF markup: OB/FVG only, half opacity
+ * (HTF levels are already merged into the key levels by the server).
+ */
 export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, opts: { htf: boolean }): Drawable[] {
   const out: Drawable[] = [];
   const alpha = opts.htf ? 0.5 : 1;
   const prefix = opts.htf ? 'HTF ' : '';
-  const on = (id: LayerId) => layers.has(id) && (!opts.htf || id === 'levels' || id === 'ob' || id === 'fvg');
+  const on = (id: LayerId) => layers.has(id) && (!opts.htf || id === 'ob' || id === 'fvg');
 
   if (on('fib') && m.fib) {
     const f = m.fib;
@@ -72,10 +81,11 @@ export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, opts:
     for (const l of m.levels) {
       const rgb = l.side === 'resistance' ? RESIST : SUPPORT;
       const side = l.side === 'resistance' ? 'сопротивление' : 'поддержка';
+      const label = l.tags.join(' · ');
       out.push({
         kind: 'segment', t1: l.firstTime, t2: null, price: l.price, color: rgba(rgb, alpha),
-        width: 1 + Math.min(l.touches, 5) / 2, label: `${prefix}×${l.touches}`,
-        tooltip: `${prefix}Уровень · ${side} · ×${l.touches} · ${fmtTime(l.lastTouchTime)}`,
+        width: 1 + Math.min(l.tags.length, 4) / 2, label,
+        tooltip: `Ключевой уровень · ${side} · ${label} · ${fmtTime(l.lastTouchTime)}`,
       });
       if (l.compression) {
         out.push({
@@ -96,11 +106,8 @@ export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, opts:
   }
 
   if (on('liquidity')) {
+    // Resting pools are drawn as key levels; this layer only marks where liquidity was taken.
     for (const p of m.liquidity) {
-      out.push({
-        kind: 'segment', t1: p.times[0], t2: p.sweptTime ?? null, price: p.price, color: rgba(LIQ, 0.8),
-        dash: true, label: p.kind, tooltip: `${p.kind} · ${fmtTime(p.times[0])} · ${p.status}`,
-      });
       if (p.sweptTime !== undefined) {
         const upper = p.kind === 'EQH' || p.kind === 'PDH' || p.kind === 'PWH';
         out.push({
@@ -111,8 +118,9 @@ export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, opts:
     }
   }
 
-  if (on('structure')) {
+  if (on('structure') || on('structureInternal')) {
     for (const b of m.breaks) {
+      if (!on(b.scope === 'internal' ? 'structureInternal' : 'structure')) continue;
       out.push({
         kind: 'segment', t1: b.swingTime, t2: b.breakTime, price: b.price, color: rgba(b.dir === 'bull' ? GREEN : RED, 1),
         dash: b.scope === 'internal', label: b.type,

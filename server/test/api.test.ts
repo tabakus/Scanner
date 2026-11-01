@@ -98,7 +98,7 @@ test('returns htf markup when htf is higher', async () => {
   const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=5m&htf=1h' })).json();
   expect(body.htf).toBe('1h');
   expect(body.htfMarkup).toBeDefined();
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '1h']);
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '1h', '1d']);
 });
 
 test('skips htf when not higher', async () => {
@@ -107,7 +107,20 @@ test('skips htf when not higher', async () => {
     const body = (await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=1h&htf=${htf}` })).json();
     expect(body.htfMarkup).toBeUndefined();
   }
-  expect(rest.fetchKlines.mock.calls.every((c) => c[1] === '1h')).toBe(true);
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1]).filter((tf) => tf !== '1d').every((tf) => tf === '1h')).toBe(true);
+});
+
+test('loads daily candles for key levels', async () => {
+  const { app, rest } = setupWithRest();
+  const res = await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' });
+  expect(res.statusCode).toBe(200);
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['15m', '1d']);
+});
+
+test('daily chart does not load 1d twice', async () => {
+  const { app, rest } = setupWithRest();
+  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=1d' });
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['1d']);
 });
 
 test('rejects unknown htf', async () => {
@@ -123,7 +136,7 @@ test('pushes markup on closed bar only', async () => {
     onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
   });
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
   stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: { ...bar(180_000), closed: false } });
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'bar')).toHaveLength(1));
   expect(msgs.some((m) => m.type === 'markup')).toBe(false);
@@ -154,10 +167,10 @@ test('rapid chart switch with htf does not leak subscriptions', async () => {
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
   await new Promise((r) => setTimeout(r, 5));
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'ETHUSDT', tf: '5m', htf: '1h' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(4), { timeout: 2000 });
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(6), { timeout: 2000 });
   await vi.waitFor(() => {
     const unsubscribed = stream.unsubscribe.mock.calls.flatMap((c) => c[0]);
-    expect(unsubscribed.sort()).toEqual(['btcusdt@kline_1h', 'btcusdt@kline_5m']);
+    expect(unsubscribed.sort()).toEqual(['btcusdt@kline_1d', 'btcusdt@kline_1h', 'btcusdt@kline_5m']);
   }, { timeout: 2000 });
   ws.terminate();
   await app.close();
@@ -171,7 +184,7 @@ test('forwards feed reset of the chart or its htf as a reset message', async () 
     onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
   });
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
   feed.emit('reset', 'ETHUSDT', '5m');
   feed.emit('reset', 'BTCUSDT', '1h');
   feed.emit('reset', 'BTCUSDT', '5m');
@@ -210,4 +223,5 @@ test('fetchSymbols filters perpetual USDT trading symbols', async () => {
   const rest = new BinanceRest({ fetch: (async () => new Response(JSON.stringify(body))) as typeof fetch });
   expect(await rest.fetchSymbols()).toEqual(['BTCUSDT']);
 });
+
 

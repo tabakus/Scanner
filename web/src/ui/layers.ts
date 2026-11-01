@@ -1,5 +1,5 @@
 import { TIMEFRAMES, isTimeframe, type Timeframe } from '@sm/shared';
-import { LAYERS, type LayerId } from '../chart/drawables.ts';
+import { DEFAULT_LAYERS, LAYERS, type LayerId } from '../chart/drawables.ts';
 
 const STORAGE_KEY = 'sm.layers';
 
@@ -18,7 +18,7 @@ export function loadLayerState(): LayerState {
   } catch {
     /* storage unavailable */
   }
-  return { layers: new Set(LAYERS.map((l) => l.id)), htf: '1h' };
+  return { layers: new Set(DEFAULT_LAYERS), htf: '1h' };
 }
 
 function saveLayerState(s: LayerState): void {

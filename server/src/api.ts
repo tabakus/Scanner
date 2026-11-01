@@ -40,24 +40,30 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
     return { symbol: s, tf, htf: htf && isHigherTf(htf as Timeframe, tf) ? (htf as Timeframe) : undefined };
   };
 
+  /** Feed pairs a chart needs: its timeframe, the HTF, and daily candles for previous day/week/month levels. */
+  const pairsOf = (k: ChartKey): Timeframe[] => [...new Set([k.tf, ...(k.htf ? [k.htf] : []), '1d' as const])];
   const load = async (k: ChartKey) => {
-    await feed.load(k.symbol, k.tf);
-    if (!k.htf) return;
+    const done: Timeframe[] = [];
     try {
-      await feed.load(k.symbol, k.htf);
+      for (const tf of pairsOf(k)) {
+        await feed.load(k.symbol, tf);
+        done.push(tf);
+      }
     } catch (err) {
-      feed.release(k.symbol, k.tf);
+      for (const tf of done) feed.release(k.symbol, tf);
       throw err;
     }
   };
   const release = (k: ChartKey) => {
-    feed.release(k.symbol, k.tf);
-    if (k.htf) feed.release(k.symbol, k.htf);
+    for (const tf of pairsOf(k)) feed.release(k.symbol, tf);
   };
-  const markupOf = (k: ChartKey) => ({
-    markup: analyze(feed.candles(k.symbol, k.tf), k.tf),
-    ...(k.htf ? { htfMarkup: analyze(feed.candles(k.symbol, k.htf), k.htf) } : {}),
-  });
+  const markupOf = (k: ChartKey) => {
+    const htf = k.htf ? { candles: feed.candles(k.symbol, k.htf), tf: k.htf } : undefined;
+    return {
+      markup: analyze(feed.candles(k.symbol, k.tf), k.tf, undefined, { daily: feed.candles(k.symbol, '1d'), htf }),
+      ...(htf ? { htfMarkup: analyze(htf.candles, htf.tf) } : {}),
+    };
+  };
 
   app.get('/api/chart', async (req, reply) => {
     const q = req.query as { symbol?: string; tf?: string; htf?: string };
@@ -82,13 +88,13 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         const k = current;
         if (!k || e.symbol !== k.symbol) return;
         if (e.tf === k.tf) send({ type: 'bar', symbol: e.symbol, tf: e.tf, candle: e.candle });
-        if (e.candle.closed && (e.tf === k.tf || e.tf === k.htf)) {
+        if (e.candle.closed && pairsOf(k).includes(e.tf)) {
           send({ type: 'markup', symbol: k.symbol, tf: k.tf, ...markupOf(k) });
         }
       };
       const onReset = (symbol: string, tf: Timeframe) => {
         const k = current;
-        if (k && symbol === k.symbol && (tf === k.tf || tf === k.htf)) send({ type: 'reset', symbol, tf: k.tf });
+        if (k && symbol === k.symbol && pairsOf(k).includes(tf)) send({ type: 'reset', symbol, tf: k.tf });
       };
       const onStatus = (status: ConnStatus) => send({ type: 'status', status });
       /** Releases the current chart once its load settles, so refs taken mid-load are not leaked. */

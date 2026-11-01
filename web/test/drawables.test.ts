@@ -1,7 +1,7 @@
 import type { Level, Markup, Zone } from '@sm/shared';
-import { hitTest, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
+import { DEFAULT_LAYERS, hitTest, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
 
-const ALL = new Set<LayerId>(['levels', 'structure', 'ob', 'fvg', 'liquidity', 'fib']);
+const ALL = new Set<LayerId>(['levels', 'structure', 'structureInternal', 'ob', 'fvg', 'liquidity', 'fib']);
 
 const empty = (): Markup => ({ swings: [], breaks: [], orderBlocks: [], fvgs: [], liquidity: [], levels: [], fib: null });
 
@@ -9,7 +9,7 @@ const ob = (over: Partial<Zone> = {}): Zone => ({
   kind: 'OB', dir: 'bull', top: 10, bottom: 9, startTime: 1000, status: 'active', ...over,
 });
 const level = (touches: number, over: Partial<Level> = {}): Level => ({
-  price: 100, side: 'resistance', touches, strength: touches, firstTime: 0, lastTouchTime: 500, compression: false, ...over,
+  price: 100, side: 'resistance', touches, strength: touches, firstTime: 0, lastTouchTime: 500, compression: false, tags: ['×' + touches], ...over,
 });
 
 test('maps order block to rect with end', () => {
@@ -31,12 +31,12 @@ test('omits disabled layers', () => {
   expect(out).toHaveLength(1);
 });
 
-test('level width grows with touches and caps at 5', () => {
-  const widths = [3, 4, 9].map((t) => {
-    const [d] = markupToDrawables({ ...empty(), levels: [level(t)] }, ALL, { htf: false });
+test('level label lists its tags and width grows with the number of tags', () => {
+  const out = [['×3'], ['PDH', '×4'], ['PWH', 'EQH', 'Max', '×5']].map((tags) => {
+    const [d] = markupToDrawables({ ...empty(), levels: [level(3, { tags })] }, ALL, { htf: false });
     return d.kind === 'segment' ? [d.width, d.label] : null;
   });
-  expect(widths).toEqual([[2.5, '×3'], [3, '×4'], [3.5, '×9']]);
+  expect(out).toEqual([[1.5, '×3'], [2, 'PDH · ×4'], [3, 'PWH · EQH · Max · ×5']]);
 });
 
 test('compression adds a band and breakout adds a marker', () => {
@@ -49,7 +49,7 @@ test('compression adds a band and breakout adds a marker', () => {
   expect(out[2]).toMatchObject({ kind: 'marker', time: 900, text: '✕' });
 });
 
-test('htf drawables are prefixed and only for levels/ob/fvg', () => {
+test('htf drawables are prefixed and only for ob/fvg (levels are merged into key levels)', () => {
   const m: Markup = {
     ...empty(),
     orderBlocks: [ob()],
@@ -59,17 +59,31 @@ test('htf drawables are prefixed and only for levels/ob/fvg', () => {
     liquidity: [{ kind: 'EQH', price: 1, times: [0, 1], status: 'open' }],
   };
   const out = markupToDrawables(m, ALL, { htf: true });
-  expect(out).toHaveLength(3);
+  expect(out).toHaveLength(2);
   for (const d of out) expect(d.kind !== 'marker' && d.label?.startsWith('HTF ')).toBe(true);
   const htfOb = out.find((d) => d.kind === 'rect' && d.label === 'HTF OB') as Extract<Drawable, { kind: 'rect' }>;
   expect(htfOb.color).toBe('rgba(38,166,154,0.125)');
 });
 
-test('sweep produces marker', () => {
-  const m: Markup = { ...empty(), liquidity: [{ kind: 'PDL', price: 5, times: [0], status: 'swept', sweptTime: 700 }] };
+test('liquidity layer draws only sweep markers', () => {
+  const m: Markup = { ...empty(), liquidity: [
+    { kind: 'PDL', price: 5, times: [0], status: 'swept', sweptTime: 700 },
+    { kind: 'EQH', price: 9, times: [0, 1], status: 'open' },
+  ] };
   const out = markupToDrawables(m, ALL, { htf: false });
-  expect(out[0]).toMatchObject({ kind: 'segment', t1: 0, t2: 700, dash: true, label: 'PDL' });
-  expect(out[1]).toMatchObject({ kind: 'marker', time: 700, text: '$', position: 'below' });
+  expect(out).toHaveLength(1);
+  expect(out[0]).toMatchObject({ kind: 'marker', time: 700, text: '$', position: 'below' });
+});
+
+test('internal structure needs its own layer and is off by default', () => {
+  const m: Markup = { ...empty(), breaks: [
+    { type: 'BOS', dir: 'bull', scope: 'internal', price: 3, swingTime: 10, breakTime: 20 },
+    { type: 'BOS', dir: 'bull', scope: 'external', price: 4, swingTime: 10, breakTime: 30 },
+  ] };
+  const ext = markupToDrawables(m, new Set<LayerId>(['structure']), { htf: false });
+  expect(ext.map((d) => d.kind === 'segment' && d.price)).toEqual([4]);
+  expect(DEFAULT_LAYERS.has('structureInternal')).toBe(false);
+  expect(DEFAULT_LAYERS.has('structure')).toBe(true);
 });
 
 test('structure break maps to dashed segment for internal scope', () => {
