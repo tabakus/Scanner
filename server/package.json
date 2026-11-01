@@ -1,0 +1,21 @@
+{
+  "name": "@sm/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "snapshot": "tsx scripts/snapshot.ts"
+  },
+  "dependencies": {
+    "@fastify/websocket": "^11.0.2",
+    "@sm/shared": "*",
+    "fastify": "^5.2.1",
+    "pino-roll": "^3.0.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13"
+  }
+}
