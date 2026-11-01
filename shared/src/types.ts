@@ -1,3 +1,4 @@
+import type { Markup } from './markup.ts';
 import type { Timeframe } from './timeframe.ts';
 
 /** One candle. `time` is the open time in ms (UTC). */
@@ -16,9 +17,10 @@ export type ConnStatus = 'online' | 'reconnecting' | 'binance_down' | 'rate_limi
 /** Server → browser. */
 export type ServerMsg =
   | { type: 'bar'; symbol: string; tf: Timeframe; candle: Candle }
-  | { type: 'status'; status: ConnStatus };
+  | { type: 'status'; status: ConnStatus }
+  | { type: 'markup'; symbol: string; tf: Timeframe; markup: Markup; htfMarkup?: Markup };
 
 /** Browser → server. */
 export type ClientMsg =
-  | { type: 'subscribeChart'; symbol: string; tf: Timeframe }
+  | { type: 'subscribeChart'; symbol: string; tf: Timeframe; htf?: Timeframe }
   | { type: 'unsubscribeChart' };

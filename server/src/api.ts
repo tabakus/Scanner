@@ -1,6 +1,14 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import websocket from '@fastify/websocket';
-import { isTimeframe, type ClientMsg, type ConnStatus, type ServerMsg, type Timeframe } from '@sm/shared';
+import { analyze } from '@sm/core';
+import {
+  isHigherTf,
+  isTimeframe,
+  type ClientMsg,
+  type ConnStatus,
+  type ServerMsg,
+  type Timeframe,
+} from '@sm/shared';
 import type { ChartFeed } from './chartFeed.ts';
 import type { KlineEvent } from './binance/stream.ts';
 import type { StatusTracker } from './status.ts';
@@ -11,44 +19,82 @@ export interface ApiDeps {
   symbols: () => Set<string>;
 }
 
+interface ChartKey {
+  symbol: string;
+  tf: Timeframe;
+  /** Only set when strictly higher than `tf`. */
+  htf?: Timeframe;
+}
+
 export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): FastifyInstance {
   const app = Fastify(opts);
   app.register(websocket);
+  const { feed } = deps;
 
-  const validate = (symbol: unknown, tf: unknown): string | null => {
+  /** Normalises and validates a chart request; returns an error message or the key. */
+  const parse = (symbol: unknown, tf: unknown, htf: unknown): ChartKey | string => {
     if (!isTimeframe(tf)) return `unknown timeframe: ${String(tf)}`;
-    if (typeof symbol !== 'string' || !deps.symbols().has(symbol)) return `unknown symbol: ${String(symbol)}`;
-    return null;
+    if (htf !== undefined && !isTimeframe(htf)) return `unknown timeframe: ${String(htf)}`;
+    const s = typeof symbol === 'string' ? symbol.toUpperCase() : '';
+    if (!deps.symbols().has(s)) return `unknown symbol: ${String(symbol)}`;
+    return { symbol: s, tf, htf: htf && isHigherTf(htf as Timeframe, tf) ? (htf as Timeframe) : undefined };
   };
 
+  const load = async (k: ChartKey) => {
+    await feed.load(k.symbol, k.tf);
+    if (!k.htf) return;
+    try {
+      await feed.load(k.symbol, k.htf);
+    } catch (err) {
+      feed.release(k.symbol, k.tf);
+      throw err;
+    }
+  };
+  const release = (k: ChartKey) => {
+    feed.release(k.symbol, k.tf);
+    if (k.htf) feed.release(k.symbol, k.htf);
+  };
+  const markupOf = (k: ChartKey) => ({
+    markup: analyze(feed.candles(k.symbol, k.tf), k.tf),
+    ...(k.htf ? { htfMarkup: analyze(feed.candles(k.symbol, k.htf), k.htf) } : {}),
+  });
+
   app.get('/api/chart', async (req, reply) => {
-    const q = req.query as { symbol?: string; tf?: string };
-    const symbol = q.symbol?.toUpperCase();
-    const error = validate(symbol, q.tf);
-    if (error) return reply.code(400).send({ error });
-    const tf = q.tf as Timeframe;
-    const candles = await deps.feed.load(symbol!, tf);
-    deps.feed.release(symbol!, tf);
-    return { symbol, tf, candles };
+    const q = req.query as { symbol?: string; tf?: string; htf?: string };
+    const k = parse(q.symbol, q.tf, q.htf);
+    if (typeof k === 'string') return reply.code(400).send({ error: k });
+    await load(k);
+    try {
+      return { symbol: k.symbol, tf: k.tf, candles: feed.candles(k.symbol, k.tf), ...(k.htf ? { htf: k.htf } : {}), ...markupOf(k) };
+    } finally {
+      release(k);
+    }
   });
 
   app.register(async (scope) => {
     scope.get('/ws', { websocket: true }, (socket) => {
       const send = (msg: ServerMsg) => socket.send(JSON.stringify(msg));
-      let current: { symbol: string; tf: Timeframe } | null = null;
+      let current: ChartKey | null = null;
+      /** Settles when `current` has taken all its feed references (or failed to). */
+      let ready: Promise<boolean> = Promise.resolve(false);
 
       const onBar = (e: KlineEvent) => {
-        if (current && e.symbol === current.symbol && e.tf === current.tf) {
-          send({ type: 'bar', symbol: e.symbol, tf: e.tf, candle: e.candle });
+        const k = current;
+        if (!k || e.symbol !== k.symbol) return;
+        if (e.tf === k.tf) send({ type: 'bar', symbol: e.symbol, tf: e.tf, candle: e.candle });
+        if (e.candle.closed && (e.tf === k.tf || e.tf === k.htf)) {
+          send({ type: 'markup', symbol: k.symbol, tf: k.tf, ...markupOf(k) });
         }
       };
       const onStatus = (status: ConnStatus) => send({ type: 'status', status });
+      /** Releases the current chart once its load settles, so refs taken mid-load are not leaked. */
       const unsubscribe = () => {
-        if (current) deps.feed.release(current.symbol, current.tf);
+        const k = current;
         current = null;
+        if (k) void ready.then((loaded) => loaded && release(k));
       };
 
-      deps.feed.on('bar', onBar);
+      feed.on('bar', onBar);
       deps.status.on('change', onStatus);
       send({ type: 'status', status: deps.status.current });
 
@@ -61,21 +107,23 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         }
         if (msg.type === 'unsubscribeChart') return unsubscribe();
         if (msg.type !== 'subscribeChart') return;
-        const symbol = String(msg.symbol).toUpperCase();
-        if (validate(symbol, msg.tf)) return;
+        const k = parse(msg.symbol, msg.tf, msg.htf);
+        if (typeof k === 'string') return;
         unsubscribe();
-        current = { symbol, tf: msg.tf };
-        try {
-          await deps.feed.load(symbol, msg.tf);
-        } catch (err) {
-          app.log.warn({ err, symbol, tf: msg.tf }, 'chart subscribe failed');
-          if (current?.symbol === symbol && current.tf === msg.tf) current = null;
-        }
+        current = k;
+        ready = load(k).then(
+          () => true,
+          (err) => {
+            app.log.warn({ err, ...k }, 'chart subscribe failed');
+            if (current === k) current = null;
+            return false;
+          },
+        );
       });
 
       socket.on('close', () => {
         unsubscribe();
-        deps.feed.off('bar', onBar);
+        feed.off('bar', onBar);
         deps.status.off('change', onStatus);
       });
     });

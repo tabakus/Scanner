@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@fastify/websocket": "^11.0.2",
+    "@sm/core": "*",
     "@sm/shared": "*",
     "fastify": "^5.2.1",
     "pino-roll": "^3.0.0",

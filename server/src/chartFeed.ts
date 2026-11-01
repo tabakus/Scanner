@@ -45,6 +45,11 @@ export class ChartFeed extends EventEmitter<{ bar: [KlineEvent]; error: [unknown
     return [...this.deps.store.get(symbol, tf)];
   }
 
+  /** Current candles of a loaded pair. */
+  candles(symbol: string, tf: Timeframe): readonly Candle[] {
+    return this.deps.store.get(symbol, tf);
+  }
+
   release(symbol: string, tf: Timeframe): void {
     const k = key(symbol, tf);
     const n = (this.refs.get(k) ?? 0) - 1;

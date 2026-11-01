@@ -17,6 +17,10 @@ export function tfToMs(tf: Timeframe): number {
   return TF_MS[tf];
 }
 
+export function isHigherTf(htf: Timeframe, tf: Timeframe): boolean {
+  return TF_MS[htf] > TF_MS[tf];
+}
+
 export function isTimeframe(x: unknown): x is Timeframe {
   return typeof x === 'string' && (TIMEFRAMES as readonly string[]).includes(x);
 }
