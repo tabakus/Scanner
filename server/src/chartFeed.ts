@@ -5,30 +5,50 @@ import { klineStream, type BinanceStream, type KlineEvent } from './binance/stre
 import type { CandleStore } from './store/candleStore.ts';
 
 const HISTORY_LIMIT = 1500;
+const DEFAULT_RETRY_MS = 5000;
 
 export interface ChartFeedDeps {
   rest: Pick<BinanceRest, 'fetchKlines'>;
   stream: Pick<BinanceStream, 'subscribe' | 'unsubscribe' | 'on'>;
   store: CandleStore;
+  /** Minimum delay between attempts to repair a failed backfill. */
+  retryMs?: number;
 }
 
-/** History + live bars for the pairs that open charts need, with gap backfill. */
-export class ChartFeed extends EventEmitter<{ bar: [KlineEvent]; error: [unknown] }> {
+interface FeedEvents {
+  bar: [KlineEvent];
+  /** History of the pair was repaired; clients should refetch the chart. */
+  reset: [symbol: string, tf: Timeframe];
+  error: [unknown];
+}
+
+/**
+ * History + live bars for the pairs that open charts need. Gaps (in the stream or after a reconnect)
+ * are backfilled by REST and merged by time; while a backfill runs, live bars for the pair are stored
+ * but not emitted, and a `reset` follows so clients reload one consistent history.
+ */
+export class ChartFeed extends EventEmitter<FeedEvents> {
   private readonly refs = new Map<string, number>();
   private readonly loading = new Map<string, Promise<void>>();
+  private readonly backfilling = new Set<string>();
+  /** Pairs whose last backfill failed: repair from this time, not before `retryAt`. */
+  private readonly dirty = new Map<string, { from: number; retryAt: number }>();
+  private readonly retryMs: number;
 
   constructor(private readonly deps: ChartFeedDeps) {
     super();
+    this.retryMs = deps.retryMs ?? DEFAULT_RETRY_MS;
     deps.stream.on('kline', (e: KlineEvent) => this.onKline(e));
     deps.stream.on('reconnected', () => {
       for (const k of this.refs.keys()) {
         const [symbol, tf] = parseKey(k);
-        this.catchUp(symbol, tf).catch((err) => this.emit('error', err));
+        const last = this.deps.store.last(symbol, tf);
+        if (last) void this.backfill(symbol, tf, last.time);
       }
     });
   }
 
-  /** Takes a reference on the pair and returns its candles. */
+  /** Takes a reference on the pair and returns its candles. Each caller owns its reference. */
   async load(symbol: string, tf: Timeframe): Promise<Candle[]> {
     const k = key(symbol, tf);
     this.refs.set(k, (this.refs.get(k) ?? 0) + 1);
@@ -37,11 +57,15 @@ export class ChartFeed extends EventEmitter<{ bar: [KlineEvent]; error: [unknown
       pending = this.fetchHistory(symbol, tf);
       this.loading.set(k, pending);
       pending.catch(() => {
-        this.loading.delete(k);
-        this.release(symbol, tf);
+        if (this.loading.get(k) === pending) this.loading.delete(k);
       });
     }
-    await pending;
+    try {
+      await pending;
+    } catch (err) {
+      this.release(symbol, tf);
+      throw err;
+    }
     return [...this.deps.store.get(symbol, tf)];
   }
 
@@ -60,6 +84,7 @@ export class ChartFeed extends EventEmitter<{ bar: [KlineEvent]; error: [unknown
     if (!this.refs.has(k)) return;
     this.refs.delete(k);
     this.loading.delete(k);
+    this.dirty.delete(k);
     this.deps.stream.unsubscribe([klineStream(symbol, tf)]);
   }
 
@@ -74,34 +99,43 @@ export class ChartFeed extends EventEmitter<{ bar: [KlineEvent]; error: [unknown
     if (!this.refs.has(k)) return;
     const prev = this.deps.store.last(e.symbol, e.tf);
     const { gap } = this.deps.store.upsert(e.symbol, e.tf, e.candle);
+    if (this.backfilling.has(k)) return;
+
+    const dirty = this.dirty.get(k);
+    if (dirty && Date.now() >= dirty.retryAt) {
+      void this.backfill(e.symbol, e.tf, dirty.from);
+      return;
+    }
     if (gap && prev) {
-      this.fillGap(e, prev.time).catch((err) => this.emit('error', err));
+      void this.backfill(e.symbol, e.tf, prev.time);
       return;
     }
     this.emit('bar', e);
   }
 
-  /** Inserts bars missing between `fromTime` and the live bar, then emits them in order. */
-  private async fillGap(live: KlineEvent, fromTime: number): Promise<void> {
-    const { symbol, tf } = live;
-    const fetched = await this.deps.rest.fetchKlines(symbol, tf, { startTime: fromTime, limit: HISTORY_LIMIT });
-    const missing = fetched.filter((c) => c.time > fromTime && c.time < live.candle.time);
-    const byTime = new Map(this.deps.store.get(symbol, tf).map((c) => [c.time, c]));
-    for (const c of missing) byTime.set(c.time, c);
-    this.deps.store.setHistory(symbol, tf, [...byTime.values()].sort((a, b) => a.time - b.time));
-    for (const candle of missing) this.emit('bar', { symbol, tf, candle });
-    this.emit('bar', live);
-  }
-
-  /** After a reconnect: fetch from the last known bar and emit everything since. */
-  private async catchUp(symbol: string, tf: Timeframe): Promise<void> {
-    const last = this.deps.store.last(symbol, tf);
-    if (!last) return;
-    const fetched = await this.deps.rest.fetchKlines(symbol, tf, { startTime: last.time, limit: HISTORY_LIMIT });
-    for (const candle of fetched) {
-      if (candle.time < last.time) continue;
-      this.deps.store.upsert(symbol, tf, candle);
-      this.emit('bar', { symbol, tf, candle });
+  /** Fetches bars from `from` and merges them into the store by time, then resets clients. */
+  private async backfill(symbol: string, tf: Timeframe, from: number): Promise<void> {
+    const k = key(symbol, tf);
+    if (this.backfilling.has(k)) return;
+    this.backfilling.add(k);
+    try {
+      const fetched = await this.deps.rest.fetchKlines(symbol, tf, { startTime: from, limit: HISTORY_LIMIT });
+      if (!this.refs.has(k)) return;
+      const byTime = new Map(this.deps.store.get(symbol, tf).map((c) => [c.time, c]));
+      for (const c of fetched) {
+        // A forming bar we already hold from the live stream is newer than the REST snapshot.
+        if (!c.closed && byTime.has(c.time)) continue;
+        byTime.set(c.time, c);
+      }
+      this.deps.store.setHistory(symbol, tf, [...byTime.values()].sort((a, b) => a.time - b.time));
+      this.dirty.delete(k);
+      this.emit('reset', symbol, tf);
+    } catch (err) {
+      const prev = this.dirty.get(k);
+      this.dirty.set(k, { from: Math.min(from, prev?.from ?? from), retryAt: Date.now() + this.retryMs });
+      this.emit('error', err);
+    } finally {
+      this.backfilling.delete(k);
     }
   }
 }

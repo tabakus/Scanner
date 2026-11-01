@@ -86,6 +86,10 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
           send({ type: 'markup', symbol: k.symbol, tf: k.tf, ...markupOf(k) });
         }
       };
+      const onReset = (symbol: string, tf: Timeframe) => {
+        const k = current;
+        if (k && symbol === k.symbol && (tf === k.tf || tf === k.htf)) send({ type: 'reset', symbol, tf: k.tf });
+      };
       const onStatus = (status: ConnStatus) => send({ type: 'status', status });
       /** Releases the current chart once its load settles, so refs taken mid-load are not leaked. */
       const unsubscribe = () => {
@@ -95,6 +99,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
       };
 
       feed.on('bar', onBar);
+      feed.on('reset', onReset);
       deps.status.on('change', onStatus);
       send({ type: 'status', status: deps.status.current });
 
@@ -124,6 +129,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
       socket.on('close', () => {
         unsubscribe();
         feed.off('bar', onBar);
+        feed.off('reset', onReset);
         deps.status.off('change', onStatus);
       });
     });

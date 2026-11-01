@@ -56,23 +56,88 @@ test('release unsubscribes at zero refs', async () => {
   expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
 });
 
-test('backfills gap after reconnect', async () => {
-  const { stream, rest, feed, bars } = setup();
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+
+function resets(feed: ChartFeed) {
+  const out: string[] = [];
+  feed.on('reset', (symbol, tf) => out.push(`${symbol}:${tf}`));
+  return out;
+}
+
+test('backfills after reconnect and resets clients', async () => {
+  const { stream, rest, feed } = setup();
+  const reset = resets(feed);
   await feed.load('BTCUSDT', '1m');
   rest.fetchKlines.mockResolvedValueOnce([bar(60_000), bar(120_000), bar(180_000, false)]);
   stream.emit('reconnected');
-  await vi.waitFor(() => expect(bars).toHaveLength(3));
+  await vi.waitFor(() => expect(reset).toEqual(['BTCUSDT:1m']));
   expect(rest.fetchKlines).toHaveBeenLastCalledWith('BTCUSDT', '1m', { startTime: 60_000, limit: 1500 });
-  expect(bars.map((b) => b.candle.time)).toEqual([60_000, 120_000, 180_000]);
+  expect(feed.candles('BTCUSDT', '1m').map((c) => c.time)).toEqual([0, 60_000, 120_000, 180_000]);
 });
 
-test('backfills gap detected in stream', async () => {
-  const { stream, rest, feed, bars } = setup();
+test('reconnect catch-up finalizes stale bar even when a live bar arrived first', async () => {
+  const { stream, rest, feed, bars } = setup([bar(0), bar(60_000, false)]);
+  const reset = resets(feed);
   await feed.load('BTCUSDT', '1m');
-  rest.fetchKlines.mockResolvedValueOnce([bar(60_000), bar(120_000), bar(180_000)]);
+  const d = deferred<Candle[]>();
+  rest.fetchKlines.mockReturnValueOnce(d.promise);
+  stream.emit('reconnected');
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(120_000, false) });
+  expect(bars).toEqual([]);
+  d.resolve([{ ...bar(60_000), close: 7 }, bar(120_000, false)]);
+  await vi.waitFor(() => expect(reset).toHaveLength(1));
+  const stored = feed.candles('BTCUSDT', '1m');
+  expect(stored.map((c) => [c.time, c.closed])).toEqual([[0, true], [60_000, true], [120_000, false]]);
+  expect(stored[1].close).toBe(7);
+});
+
+test('gap backfill suppresses live bars, keeps the newest live bar and resets', async () => {
+  const { stream, rest, feed, bars } = setup();
+  const reset = resets(feed);
+  await feed.load('BTCUSDT', '1m');
+  const d = deferred<Candle[]>();
+  rest.fetchKlines.mockReturnValueOnce(d.promise);
   stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(240_000, false) });
-  await vi.waitFor(() => expect(bars).toHaveLength(3));
-  expect(bars.map((b) => b.candle.time)).toEqual([120_000, 180_000, 240_000]);
-  const loaded = await feed.load('BTCUSDT', '1m');
-  expect(loaded.map((c) => c.time)).toEqual([0, 60_000, 120_000, 180_000, 240_000]);
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: { ...bar(240_000, false), close: 9 } });
+  expect(bars).toEqual([]);
+  d.resolve([bar(60_000), bar(120_000), bar(180_000), bar(240_000, false)]);
+  await vi.waitFor(() => expect(reset).toHaveLength(1));
+  const stored = feed.candles('BTCUSDT', '1m');
+  expect(stored.map((c) => c.time)).toEqual([0, 60_000, 120_000, 180_000, 240_000]);
+  expect(stored[4].close).toBe(9);
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(240_000) });
+  expect(bars).toHaveLength(1);
+});
+
+test('failed backfill is retried on a later kline', async () => {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore(), retryMs: 0 });
+  feed.on('error', () => {});
+  const reset = resets(feed);
+  await feed.load('BTCUSDT', '1m');
+  rest.fetchKlines.mockRejectedValueOnce(new Error('429'));
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(240_000, false) });
+  await vi.waitFor(() => expect(rest.fetchKlines).toHaveBeenCalledTimes(2));
+  rest.fetchKlines.mockResolvedValueOnce([bar(60_000), bar(120_000), bar(180_000)]);
+  await new Promise((r) => setTimeout(r, 0));
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(240_000) });
+  await vi.waitFor(() => expect(reset).toHaveLength(1));
+  expect(rest.fetchKlines).toHaveBeenLastCalledWith('BTCUSDT', '1m', { startTime: 60_000, limit: 1500 });
+  expect(feed.candles('BTCUSDT', '1m').map((c) => c.time)).toEqual([0, 60_000, 120_000, 180_000, 240_000]);
+});
+
+test('concurrent failed loads release every ref', async () => {
+  const { stream, rest, feed } = setup();
+  rest.fetchKlines.mockRejectedValueOnce(new Error('boom'));
+  const results = await Promise.allSettled([feed.load('BTCUSDT', '1m'), feed.load('BTCUSDT', '1m')]);
+  expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+  await feed.load('BTCUSDT', '1m');
+  feed.release('BTCUSDT', '1m');
+  expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
 });

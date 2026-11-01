@@ -163,6 +163,27 @@ test('rapid chart switch with htf does not leak subscriptions', async () => {
   await app.close();
 });
 
+test('forwards feed reset of the chart or its htf as a reset message', async () => {
+  const { app, stream, feed } = setup();
+  await app.ready();
+  const msgs: ServerMsg[] = [];
+  const ws = await app.injectWS('/ws', {}, {
+    onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
+  });
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
+  feed.emit('reset', 'ETHUSDT', '5m');
+  feed.emit('reset', 'BTCUSDT', '1h');
+  feed.emit('reset', 'BTCUSDT', '5m');
+  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'reset')).toHaveLength(2));
+  expect(msgs.filter((m) => m.type === 'reset')).toEqual([
+    { type: 'reset', symbol: 'BTCUSDT', tf: '5m' },
+    { type: 'reset', symbol: 'BTCUSDT', tf: '5m' },
+  ]);
+  ws.terminate();
+  await app.close();
+});
+
 test('isHigherTf', () => {
   expect(isHigherTf('1h', '15m')).toBe(true);
   expect(isHigherTf('15m', '15m')).toBe(false);
