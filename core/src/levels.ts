@@ -56,6 +56,7 @@ export function findLevels(
       firstTime: candles[first].time,
       lastTouchTime: candles[lastTouch].time,
       compression: isCompressed(candles, swings, atrValues, side, price, first, opts),
+      tags: [],
     };
     const breakout = findBreakout(candles, atrValues, price, lastTouch, opts);
     if (breakout) level.breakout = breakout;
@@ -64,7 +65,7 @@ export function findLevels(
   return levels.sort((a, b) => b.strength - a.strength);
 }
 
-function isCompressed(
+export function isCompressed(
   candles: readonly Candle[],
   swings: readonly IndexedSwing[],
   atrValues: readonly number[],
@@ -91,7 +92,7 @@ function isCompressed(
 }
 
 /** First close beyond the level (away from the side price was on at the last touch) with enough volume. */
-function findBreakout(
+export function findBreakout(
   candles: readonly Candle[],
   atrValues: readonly number[],
   price: number,

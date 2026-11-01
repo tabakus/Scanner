@@ -57,6 +57,35 @@ test('does not repaint history', () => {
   }
 });
 
+test('levels are key levels: at most 3 on each side of the price', () => {
+  const candles = load('BTCUSDT-15m.json');
+  const m = analyze(candles, '15m');
+  const close = candles[candles.length - 1].close;
+  expect(m.levels.filter((l) => l.price > close).length).toBeLessThanOrEqual(3);
+  expect(m.levels.filter((l) => l.price <= close).length).toBeLessThanOrEqual(3);
+  expect(m.levels.every((l) => l.tags.length > 0)).toBe(true);
+  expect(m.levels.flatMap((l) => l.tags)).toEqual(expect.arrayContaining(['Max', 'Min']));
+});
+
+test('daily context adds previous day high', () => {
+  const candles = load('BTCUSDT-15m.json');
+  const close = candles[candles.length - 1].close;
+  const DAY = 86_400_000;
+  const today = Math.floor(candles[candles.length - 1].time / DAY) * DAY;
+  const daily: Candle[] = [
+    { time: today - DAY, open: close, high: close * 1.001, low: close * 0.99, close, volume: 1, closed: true },
+    { time: today, open: close, high: close, low: close, close, volume: 1, closed: false },
+  ];
+  const pdh = analyze(candles, '15m', undefined, { daily }).levels.find((l) => l.tags.includes('PDH'));
+  expect(pdh?.price).toBeCloseTo(close * 1.001, 6);
+});
+
+test('htf context adds HTF clustered levels', () => {
+  const candles = load('BTCUSDT-15m.json');
+  const m = analyze(candles, '15m', undefined, { htf: { candles, tf: '1h' } });
+  expect(m.levels.some((l) => l.tags.some((t) => t.startsWith('HTF ×')))).toBe(true);
+});
+
 test('smoke on real fixtures', () => {
   const files = readdirSync(FIXTURES).filter((f) => f.endsWith('.json'));
   expect(files.length).toBeGreaterThanOrEqual(3);

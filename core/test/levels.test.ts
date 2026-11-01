@@ -22,7 +22,7 @@ const PEAKS: Array<[number, number]> = [[9, 8.5], [10, 9], [9, 8], [10.1, 9], [9
 test('clusters three touches into one level', () => {
   expect(levels(hl(PEAKS))).toEqual([{
     price: 10, side: 'resistance', touches: 3, strength: 3 * (1 - 2 / 300),
-    firstTime: 60_000, lastTouchTime: 300_000, compression: false,
+    firstTime: 60_000, lastTouchTime: 300_000, compression: false, tags: [],
   }]);
 });
 

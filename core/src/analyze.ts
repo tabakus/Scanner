@@ -2,6 +2,7 @@ import { tfToMs, type Candle, type Markup, type StructureBreak, type SwingPoint,
 import { atr } from './atr.ts';
 import { buildFib } from './fib.ts';
 import { findFvgs } from './fvg.ts';
+import { clusterCandidates, periodExtremes, poolCandidates, rangeExtremes, selectKeyLevels } from './keyLevels.ts';
 import { findLevels } from './levels.ts';
 import { findLiquidity } from './liquidity.ts';
 import { findOrderBlocks } from './orderBlocks.ts';
@@ -9,24 +10,50 @@ import { DEFAULT_ANALYSIS, type AnalysisSettings } from './settings.ts';
 import { detectStructure, type IndexedBreak } from './structure.ts';
 import { findSwings, type IndexedSwing } from './swings.ts';
 
+/** Extra data for key levels: daily candles (previous day/week/month extremes) and the higher timeframe. */
+export interface AnalysisContext {
+  daily?: readonly Candle[];
+  htf?: { candles: readonly Candle[]; tf: Timeframe };
+}
+
 /** Full chart markup from closed candles only; the forming candle is ignored. */
-export function analyze(candles: readonly Candle[], tf: Timeframe, s: AnalysisSettings = DEFAULT_ANALYSIS): Markup {
+export function analyze(
+  candles: readonly Candle[],
+  tf: Timeframe,
+  s: AnalysisSettings = DEFAULT_ANALYSIS,
+  ctx: AnalysisContext = {},
+): Markup {
   const closed = candles.filter((c) => c.closed);
   const atrValues = atr(closed, s.atrPeriod);
   const extSwings = findSwings(closed, s.swingExternal, 'external');
   const intSwings = findSwings(closed, s.swingInternal, 'internal');
   const ext = detectStructure(closed, extSwings, s.swingExternal, { breakBy: s.breakBy });
   const int = detectStructure(closed, intSwings, s.swingInternal, { breakBy: s.breakBy });
+  const liquidity = findLiquidity(closed, [...intSwings, ...extSwings], atrValues, { eqTolAtr: s.eqTolAtr, tfMs: tfToMs(tf) });
+
+  const candidates = [
+    ...clusterCandidates(findLevels(closed, extSwings, atrValues, s.levels)),
+    ...(ctx.htf ? clusterCandidates(htfClusters(ctx.htf.candles, s), 'HTF ') : []),
+    ...periodExtremes(ctx.daily ?? []),
+    ...rangeExtremes(closed),
+    ...poolCandidates(liquidity),
+  ];
 
   return {
     swings: [...extSwings, ...intSwings].sort((a, b) => a.time - b.time).map(stripSwing),
     breaks: [...ext.breaks, ...int.breaks].sort((a, b) => a.breakTime - b.breakTime).map(stripBreak),
     orderBlocks: findOrderBlocks(closed, [...ext.breaks, ...int.breaks], { zone: s.obZone, maxPerSide: s.obMaxPerSide }),
     fvgs: findFvgs(closed, atrValues, { minAtr: s.fvgMinAtr }),
-    liquidity: findLiquidity(closed, [...intSwings, ...extSwings], atrValues, { eqTolAtr: s.eqTolAtr, tfMs: tfToMs(tf) }),
-    levels: findLevels(closed, intSwings, atrValues, s.levels),
+    liquidity,
+    levels: selectKeyLevels(closed, atrValues, intSwings, candidates, s.keyLevels, s.levels),
     fib: buildFib(closed, ext.breaks, s.fibRatios, s.fibOte),
   };
+}
+
+/** Multi-touch levels from the higher timeframe's external swings. */
+function htfClusters(candles: readonly Candle[], s: AnalysisSettings) {
+  const closed = candles.filter((c) => c.closed);
+  return findLevels(closed, findSwings(closed, s.swingExternal, 'external'), atr(closed, s.atrPeriod), s.levels);
 }
 
 function stripSwing({ index: _index, ...s }: IndexedSwing): SwingPoint {

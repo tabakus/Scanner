@@ -46,6 +46,8 @@ export interface Level {
   lastTouchTime: number;
   compression: boolean;
   breakout?: { time: number; dir: Dir; false: boolean };
+  /** What makes this a key level, strongest first: 'PDH', 'PWL', 'PMH', 'Max', 'EQH', '×4', 'HTF ×3'… */
+  tags: string[];
 }
 
 export interface FibGrid {
