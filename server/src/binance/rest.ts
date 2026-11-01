@@ -70,6 +70,16 @@ export class BinanceRest {
     }));
   }
 
+  /** USDT-margined perpetual symbols currently trading. */
+  async fetchSymbols(): Promise<string[]> {
+    const info = await this.get<{
+      symbols: { symbol: string; contractType: string; quoteAsset: string; status: string }[];
+    }>('/fapi/v1/exchangeInfo');
+    return info.symbols
+      .filter((s) => s.contractType === 'PERPETUAL' && s.quoteAsset === 'USDT' && s.status === 'TRADING')
+      .map((s) => s.symbol);
+  }
+
   private async get<T>(path: string): Promise<T> {
     const paused = this.pausedUntil;
     if (paused) throw new RateLimitError(paused);
