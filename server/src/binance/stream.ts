@@ -134,14 +134,15 @@ export class BinanceStream extends EventEmitter<StreamEvents> {
     if (this.plannedTimer) clearTimeout(this.plannedTimer);
     this.plannedTimer = null;
     if (this.stopped) return;
-    this.emit('close');
     if (this.plannedClose) {
       this.plannedClose = false;
+      this.emit('close');
       this.connect();
       return;
     }
     this.failures++;
-    if (this.failures === FAILURES_BEFORE_DOWN) this.emit('down');
+    // Past the threshold keep reporting 'down', so the status does not fall back to "reconnecting".
+    this.emit(this.failures >= FAILURES_BEFORE_DOWN ? 'down' : 'close');
     const delay = RECONNECT_DELAYS[Math.min(this.failures - 1, RECONNECT_DELAYS.length - 1)];
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

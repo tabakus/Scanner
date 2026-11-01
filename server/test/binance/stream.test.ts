@@ -153,6 +153,19 @@ test('emits down after 3 failures', async () => {
   expect(down).toHaveBeenCalledTimes(1);
 });
 
+test('stays down on 4th and 5th failures', async () => {
+  const { stream, sockets } = setup();
+  const events: string[] = [];
+  stream.on('down', () => events.push('down'));
+  stream.on('close', () => events.push('close'));
+  stream.start();
+  for (let i = 0; i < 5; i++) {
+    sockets[i].emit('close');
+    await vi.advanceTimersByTimeAsync(30_000);
+  }
+  expect(events).toEqual(['close', 'close', 'down', 'down', 'down']);
+});
+
 test('stop prevents reconnect', async () => {
   const { stream, sockets } = setup();
   stream.start();
