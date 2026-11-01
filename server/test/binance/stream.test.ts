@@ -28,6 +28,13 @@ function setup() {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
+test('connects to the market streams endpoint by default', () => {
+  const urls: string[] = [];
+  const stream = new BinanceStream({ createSocket: (url) => (urls.push(url), new FakeSocket()) });
+  stream.start();
+  expect(urls).toEqual(['wss://fstream.binance.com/market/stream']);
+});
+
 test('klineStream builds stream name', () => {
   expect(klineStream('BTCUSDT', '15m')).toBe('btcusdt@kline_15m');
 });

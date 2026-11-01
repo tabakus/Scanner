@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { isTimeframe, type Candle, type Timeframe } from '@sm/shared';
 
-const STREAM_URL = 'wss://fstream.binance.com/stream';
+/** Market data (kline) streams; the legacy `/stream` path accepts SUBSCRIBE but no longer delivers klines. */
+const STREAM_URL = 'wss://fstream.binance.com/market/stream';
 const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000];
 /** Binance drops connections at 24h; reconnect before that. */
 const PLANNED_RECONNECT_MS = 23 * 3600_000;
