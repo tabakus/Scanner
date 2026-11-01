@@ -49,6 +49,11 @@ test('merges nearby candidates into one level with combined tags', () => {
   ]);
 });
 
+test('default settings merge candidates up to 0.5 ATR apart', () => {
+  const levels = select([cand(110, '×3', 2), cand(110.45, 'PDH', 3), cand(111, 'PWH', 4)], DEFAULT_ANALYSIS.keyLevels);
+  expect(levels.map((l) => l.tags)).toEqual([['PDH', '×3'], ['PWH']]);
+});
+
 test('keeps at most 3 nearest above and below', () => {
   const cs = [101, 102, 103, 104, 105, 99, 98, 97, 96].map((p) => cand(p, `L${p}`));
   const prices = select(cs).map((l) => l.price).sort((a, b) => a - b);

@@ -45,7 +45,7 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
     rvolPeriod: 20,
     falseBreakBars: 3,
   },
-  keyLevels: { mergeAtr: 0.25, maxPerSide: 3 },
+  keyLevels: { mergeAtr: 0.5, maxPerSide: 3 },
   fibRatios: [0.236, 0.382, 0.5, 0.618, 0.705, 0.786],
   fibOte: [0.62, 0.79],
 };
