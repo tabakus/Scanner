@@ -5,8 +5,9 @@ const bar = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
 }
 
 type Resp = { candles: Candle[]; markup?: Markup; htfMarkup?: Markup };
@@ -91,6 +92,24 @@ test('requested reflects the last requested chart before it loads', async () => 
   void ctl.openChart('BTCUSDT', '15m', '1h');
   requests[1].d.resolve({ candles: [] });
   await vi.waitFor(() => expect(ctl.shown).toEqual({ symbol: 'BTCUSDT', tf: '15m' }));
+});
+
+test('error of a superseded request is ignored', async () => {
+  const { ctl, view, requests } = setup();
+  const first = ctl.openChart('BTCUSDT', '1m');
+  const second = ctl.openChart('ETHUSDT', '1m');
+  requests[0].d.reject(new Error('HTTP 500'));
+  await expect(first).resolves.toBe(false);
+  requests[1].d.resolve({ candles: [bar(2)] });
+  await expect(second).resolves.toBe(true);
+  expect(view.setData).toHaveBeenCalledWith([bar(2)]);
+});
+
+test('error of the latest request is thrown', async () => {
+  const { ctl, requests } = setup();
+  const p = ctl.openChart('NOPEUSDT', '1m');
+  requests[0].d.reject(new Error('unknown symbol'));
+  await expect(p).rejects.toThrow('unknown symbol');
 });
 
 test('drops bars that arrive before history loads', async () => {

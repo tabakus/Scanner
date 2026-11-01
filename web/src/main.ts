@@ -56,9 +56,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
   header.setError('');
   try {
-    await controller.openChart(symbol, tf, layerState.htf);
-    const shown = controller.shown;
-    if (shown?.symbol !== symbol || shown.tf !== tf) return; // superseded by a later request
+    if (!(await controller.openChart(symbol, tf, layerState.htf))) return; // superseded by a later request
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);
@@ -72,9 +70,15 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
 socket.onMessage((msg) => {
   if (msg.type === 'bar') controller.onBar(msg);
   else if (msg.type === 'markup') controller.onMarkup(msg);
+  else if (msg.type === 'reset') {
+    const t = target();
+    if (msg.symbol === t.symbol && msg.tf === t.tf) void open(t.symbol, t.tf);
+  }
   else if (msg.type === 'status') header.setStatus(msg.status);
 });
 socket.onDisconnect(() => header.setStatus('server_down'));
+// Bars and markup may have been missed while disconnected: reload the chart.
+socket.onReconnect(() => void open(target().symbol, target().tf));
 
 header.setStatus('reconnecting');
 void open(state.symbol, state.tf);

@@ -37,18 +37,26 @@ export class ChartController {
     return this.lastShown;
   }
 
-  async openChart(symbol: string, tf: Timeframe, htf?: Timeframe): Promise<void> {
+  /** Resolves true when this chart was applied, false when a later request superseded it (even on error). */
+  async openChart(symbol: string, tf: Timeframe, htf?: Timeframe): Promise<boolean> {
     const no = ++this.requestNo;
     this.current = { symbol, tf };
     this.loaded = false;
     this.deps.subscribe(symbol, tf, htf);
-    const data = await this.deps.fetchChart(symbol, tf, htf);
-    if (no !== this.requestNo) return;
+    let data: ChartData;
+    try {
+      data = await this.deps.fetchChart(symbol, tf, htf);
+    } catch (err) {
+      if (no !== this.requestNo) return false;
+      throw err;
+    }
+    if (no !== this.requestNo) return false;
     this.candles = data.candles;
     this.loaded = true;
     this.lastShown = { symbol, tf };
     this.deps.view.setData(data.candles);
     this.deps.view.setMarkup(data.markup, data.htfMarkup);
+    return true;
   }
 
   onBar(msg: ServerMsg & { type: 'bar' }): void {
