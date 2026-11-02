@@ -8,8 +8,7 @@ import {
 } from 'lightweight-charts';
 import type { Candle, Markup } from '@sm/shared';
 import { toChartTime } from './bars.ts';
-import { hitTest, manualFibDrawables, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
-import type { ManualFib } from './fibTool.ts';
+import { hitTest, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
 import { Overlay } from './overlay.ts';
 
 const UP = '#26a69a';
@@ -25,7 +24,6 @@ export class ChartView {
   private times: number[] = [];
   private bars: Candle[] = [];
   private tfMs = 60_000;
-  private manualFib: ManualFib | null = null;
   private markup?: Markup;
   private htfMarkup?: Markup;
   private layers: ReadonlySet<LayerId> = new Set();
@@ -76,16 +74,6 @@ export class ChartView {
     this.volume.update(toVolume(bar));
   }
 
-  /** Candle at a logical bar index (for the Fibonacci tool's snapping). */
-  candleAt(index: number): Candle | undefined {
-    return this.bars[index];
-  }
-
-  /** The hand-drawn Fibonacci grid, or null to clear it. */
-  setManualFib(fib: ManualFib | null): void {
-    this.manualFib = fib;
-    this.redraw();
-  }
 
   setMarkup(markup: Markup | undefined, htfMarkup: Markup | undefined): void {
     this.markup = markup;
@@ -101,10 +89,7 @@ export class ChartView {
   private redraw(): void {
     const last = this.bars[this.bars.length - 1];
     const ctx = { price: last?.close ?? 0, lastTime: last?.time ?? 0, tfMs: this.tfMs };
-    this.drawables = [
-      ...(this.markup ? markupToDrawables(this.markup, this.htfMarkup, this.layers, ctx) : []),
-      ...(this.manualFib ? manualFibDrawables(this.manualFib.a, this.manualFib.b) : []),
-    ];
+    this.drawables = this.markup ? markupToDrawables(this.markup, this.htfMarkup, this.layers, ctx) : [];
     this.overlay.render(this.drawables);
   }
 

@@ -1,41 +1,35 @@
-import { TIMEFRAMES, isTimeframe, type Timeframe } from '@sm/shared';
 import { DEFAULT_LAYERS, LAYERS, type LayerId } from '../chart/drawables.ts';
 
-/** v2: the breakout-focused layer set; older saved selections are ignored. */
-const STORAGE_KEY = 'sm.layers.v2';
+/** v3: only the OB/FVG toggles remain; older saved selections are ignored. */
+const STORAGE_KEY = 'sm.layers.v3';
 
 export interface LayerState {
   layers: Set<LayerId>;
-  htf: Timeframe;
 }
 
 export function loadLayerState(): LayerState {
   try {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-    if (s && Array.isArray(s.layers) && isTimeframe(s.htf)) {
+    if (s && Array.isArray(s.layers)) {
       const known = new Set(LAYERS.map((l) => l.id));
-      return { layers: new Set(s.layers.filter((l: LayerId) => known.has(l))), htf: s.htf };
+      return { layers: new Set(s.layers.filter((l: LayerId) => known.has(l))) };
     }
   } catch {
     /* storage unavailable */
   }
-  return { layers: new Set(DEFAULT_LAYERS), htf: '1h' };
+  return { layers: new Set(DEFAULT_LAYERS) };
 }
 
 function saveLayerState(s: LayerState): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ layers: [...s.layers], htf: s.htf }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ layers: [...s.layers] }));
   } catch {
     /* storage unavailable */
   }
 }
 
-/** Layer toggle buttons and the higher-timeframe select. */
-export function renderLayerControls(
-  el: HTMLElement,
-  state: LayerState,
-  onChange: (s: LayerState, htfChanged: boolean) => void,
-): void {
+/** Toggle buttons for the optional layers (order blocks, fair value gaps). */
+export function renderLayerControls(el: HTMLElement, state: LayerState, onChange: (s: LayerState) => void): void {
   const wrap = document.createElement('div');
   wrap.className = 'layers';
   for (const { id, label } of LAYERS) {
@@ -47,27 +41,9 @@ export function renderLayerControls(
       else state.layers.add(id);
       b.classList.toggle('on', state.layers.has(id));
       saveLayerState(state);
-      onChange(state, false);
+      onChange(state);
     });
     wrap.append(b);
   }
-
-  const htfLabel = document.createElement('label');
-  htfLabel.textContent = 'HTF';
-  const select = document.createElement('select');
-  for (const tf of TIMEFRAMES) {
-    const o = document.createElement('option');
-    o.value = o.textContent = tf;
-    select.append(o);
-  }
-  select.value = state.htf;
-  select.addEventListener('change', () => {
-    if (!isTimeframe(select.value)) return;
-    state.htf = select.value;
-    saveLayerState(state);
-    onChange(state, true);
-  });
-  htfLabel.append(select);
-  wrap.append(htfLabel);
   el.append(wrap);
 }

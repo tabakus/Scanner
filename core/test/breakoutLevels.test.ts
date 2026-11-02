@@ -31,8 +31,14 @@ test('squeeze under resistance is found, tagged and returns its points', () => {
   ]);
 });
 
-test('no squeeze when lows do not rise', () => {
-  const flat = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 6.5], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
+test('two rising lows at the end are a squeeze even after a lower low', () => {
+  const tail = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 6.5], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
+  const [level] = run(tail);
+  expect(level.compressionPoints).toEqual([{ time: 240_000, price: 6.5 }, { time: 360_000, price: 9 }]);
+});
+
+test('no squeeze when the latest low is lower', () => {
+  const flat = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 6.5], [9.7, 9.3]]);
   const level = run(flat, {}, { minScore: 0 })[0];
   expect(level.compression).toBe(false);
   expect(level.tags).toEqual(['×3']);
@@ -55,8 +61,16 @@ test('liquidity, a daily extreme and the HTF behind the level add tags', () => {
   expect(level.tags).toEqual(['×3', 'поджатие', '$$', 'PDH', 'HTF']);
 });
 
+test('nearby levels merge into the stronger one', () => {
+  const twin = hl([
+    [9, 8], [10, 9], [8.5, 7.5], [10.35, 9], [8.5, 7.6], [10.02, 9], [8.5, 7.7], [10.37, 9],
+    [8.5, 7.8], [9.98, 9], [8.5, 7.9], [10.33, 9], [8.6, 8], [9, 8.5],
+  ]);
+  expect(run(twin, {}, { minScore: 0 }).filter((l) => l.side === 'resistance')).toHaveLength(1);
+});
+
 test('weak levels below the score threshold are dropped', () => {
-  const flat = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 6.5], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
+  const flat = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 6.5], [9.7, 9.3]]);
   expect(run(flat, {}, { minScore: 6 })).toEqual([]);
 });
 

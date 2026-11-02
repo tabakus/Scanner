@@ -107,8 +107,12 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
       ctx.font = '10px system-ui, sans-serif';
       ctx.textBaseline = 'bottom';
       for (const s of this.shapes) {
-        if (s.kind === 'line') {
-          this.line(ctx, series, s);
+        if (s.kind === 'polygon') {
+          this.polygon(ctx, series, s);
+          continue;
+        }
+        if (s.kind === 'arrow') {
+          this.arrow(ctx, series, s);
           continue;
         }
         const x1 = this.x(s.t1) ?? 0;
@@ -131,7 +135,9 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
           ctx.moveTo(x1, Math.round(y) + 0.5);
           ctx.lineTo(x2, Math.round(y) + 0.5);
           ctx.stroke();
-          if (s.label) {
+          if (s.label && s.labelAt === 'start') {
+            this.label(ctx, s.label, Math.max(x1, 0) + 4, y - 2, s.color, 'left');
+          } else if (s.label) {
             const right = s.t2 === null;
             this.label(ctx, s.label, right ? Math.min(x2, mediaSize.width) - 4 : (x1 + x2) / 2, y - 2, s.color, right ? 'right' : 'center');
           }
@@ -141,19 +147,53 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
     });
   }
 
-  private line(ctx: CanvasRenderingContext2D, series: ISeriesApi<'Candlestick'>, s: Extract<Shape, { kind: 'line' }>): void {
+  private polygon(ctx: CanvasRenderingContext2D, series: ISeriesApi<'Candlestick'>, s: Extract<Shape, { kind: 'polygon' }>): void {
+    const xy = s.points.map((p) => [this.x(p.time), series.priceToCoordinate(p.price)] as const);
+    if (xy.some(([x, y]) => x === null || y === null)) return;
+    ctx.beginPath();
+    xy.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x!, y!) : ctx.lineTo(x!, y!)));
+    ctx.closePath();
+    ctx.fillStyle = s.color;
+    ctx.fill();
+    if (s.outline) {
+      // Outline only the squeeze side (the points before the apex), not the level edge.
+      ctx.strokeStyle = s.outline;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      xy.slice(0, -2).forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x!, y!) : ctx.lineTo(x!, y!)));
+      ctx.stroke();
+    }
+    if (s.label) {
+      const [x0, y0] = xy[0];
+      this.label(ctx, s.label, x0! + 2, y0! + 12, s.outline ?? s.color, 'left');
+    }
+  }
+
+  private arrow(ctx: CanvasRenderingContext2D, series: ISeriesApi<'Candlestick'>, s: Extract<Shape, { kind: 'arrow' }>): void {
     const x1 = this.x(s.t1);
     const x2 = this.x(s.t2);
     const y1 = series.priceToCoordinate(s.p1);
     const y2 = series.priceToCoordinate(s.p2);
     if (x1 === null || x2 === null || y1 === null || y2 === null) return;
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 1;
-    ctx.setLineDash(s.dash ? [3, 3] : []);
+    ctx.fillStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
+    ctx.setLineDash([]);
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const head = 10;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(angle - 0.4), y2 - head * Math.sin(angle - 0.4));
+    ctx.lineTo(x2 - head * Math.cos(angle + 0.4), y2 - head * Math.sin(angle + 0.4));
+    ctx.closePath();
+    ctx.fill();
+    if (s.label) this.label(ctx, s.label, x2 - 4, y2 + (y2 > y1 ? 14 : -6), s.color, 'right');
   }
 
   private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, align: CanvasTextAlign): void {

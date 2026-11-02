@@ -24,6 +24,8 @@ export interface AnalysisSettings {
   breakoutLevels: BreakoutLevelOpts;
   /** Expected pullback zone as retracement ratios of the impulse. */
   fibCorrection: [number, number];
+  /** The auto Fibonacci is drawn on the latest impulse at least this many ATR tall. */
+  fibMinImpulseAtr: number;
   fibRatios: number[];
   fibOte: [number, number];
 }
@@ -55,6 +57,7 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
     maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
   },
   fibCorrection: [0.382, 0.618],
+  fibMinImpulseAtr: 3,
   fibRatios: [0.236, 0.382, 0.5, 0.618, 0.705, 0.786],
   fibOte: [0.62, 0.79],
 };

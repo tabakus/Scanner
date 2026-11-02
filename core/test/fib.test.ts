@@ -52,6 +52,13 @@ test('findRetest picks a level broken in the impulse direction inside the correc
   expect(findRetest(fib, [lvl(170, 'bull'), lvl(140, 'bull')])).toBe(170); // nearest to the end of the impulse
 });
 
+test('skips impulses smaller than the minimum range and uses the previous one', () => {
+  // Last break (bear, swing 5 → break 6) moves only from 200 down to 170; the bull impulse 100 → 200 qualifies.
+  const fib = buildFib(BULL, [brk('bull', 1, 4), brk('bear', 5, 6)], RATIOS, OTE, undefined, 50)!;
+  expect([fib.from.price, fib.to.price]).toEqual([100, 200]);
+  expect(buildFib(BULL, [brk('bull', 1, 4), brk('bear', 5, 6)], RATIOS, OTE, undefined, 500)).toBeNull();
+});
+
 test('null without external break', () => {
   expect(buildFib(BULL, [], RATIOS, OTE)).toBeNull();
 });

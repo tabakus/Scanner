@@ -107,8 +107,12 @@ export function findBreakoutLevels(
       ],
     });
   }
+  // Levels closer than boostAtr × ATR are one zone: keep the stronger.
+  const merged = scored
+    .sort((a, b) => b.strength - a.strength)
+    .filter((l, i, all) => !all.slice(0, i).some((s) => Math.abs(s.price - l.price) <= opts.boostAtr * atrNow));
   const best = (side: Level['side']) =>
-    scored.filter((l) => l.side === side).sort((a, b) => b.strength - a.strength).slice(0, opts.maxPerSide);
+    merged.filter((l) => l.side === side).sort((a, b) => b.strength - a.strength).slice(0, opts.maxPerSide);
   return [...best('resistance'), ...best('support')];
 }
 
@@ -128,16 +132,18 @@ function findSqueeze(
   if (distAtr > opts.squeezeDistAtr) return null;
   const last = candles.length - 1;
   const kind = side === 'resistance' ? 'low' : 'high';
-  const pts = swings
+  const candidates = swings
     .filter((s) => s.kind === kind && s.index > firstIndex && s.index >= last - opts.squeezeBars
       && (side === 'resistance' ? s.price < price : s.price > price))
-    .sort((a, b) => a.index - b.index)
-    .slice(-SQUEEZE_POINTS);
-  if (pts.length < opts.squeezeMinSwings) return null;
-  for (let i = 1; i < pts.length; i++) {
-    if (side === 'resistance' ? pts[i].price <= pts[i - 1].price : pts[i].price >= pts[i - 1].price) return null;
+    .sort((a, b) => a.index - b.index);
+  // The rising (falling) tail ending at the latest swing, up to SQUEEZE_POINTS long.
+  const tail: IndexedSwing[] = [];
+  for (let i = candidates.length - 1; i >= 0 && tail.length < SQUEEZE_POINTS; i--) {
+    const next = tail[0];
+    if (next && (side === 'resistance' ? candidates[i].price >= next.price : candidates[i].price <= next.price)) break;
+    tail.unshift(candidates[i]);
   }
-  return pts;
+  return tail.length >= opts.squeezeMinSwings ? tail : null;
 }
 
 function indexOf(candles: readonly Candle[], time: number): number {

@@ -37,7 +37,9 @@ export function analyze(
     extremes: periodExtremes(ctx.daily ?? []),
     htfLevels: ctx.htf ? htfClusters(ctx.htf.candles, s) : [],
   });
-  const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection);
+  const atrNow = atrValues[atrValues.length - 1];
+  const minImpulse = Number.isFinite(atrNow) ? s.fibMinImpulseAtr * atrNow : 0;
+  const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection, minImpulse);
   // Retest target: any tested level the impulse broke through (breakout levels are unbroken by definition).
   const retest = fib ? findRetest(fib, findLevels(closed, intSwings, atrValues, s.levels)) : undefined;
   if (fib && retest !== undefined) fib.retest = retest;

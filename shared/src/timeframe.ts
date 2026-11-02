@@ -24,3 +24,10 @@ export function isHigherTf(htf: Timeframe, tf: Timeframe): boolean {
 export function isTimeframe(x: unknown): x is Timeframe {
   return typeof x === 'string' && (TIMEFRAMES as readonly string[]).includes(x);
 }
+
+const AUTO_HTF: Partial<Record<Timeframe, Timeframe>> = { '1m': '15m', '5m': '1h', '15m': '4h', '1h': '1d', '4h': '1d' };
+
+/** The higher timeframe used for context on a chart of `tf` (none for daily). */
+export function autoHtf(tf: Timeframe): Timeframe | undefined {
+  return AUTO_HTF[tf];
+}
