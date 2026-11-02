@@ -24,7 +24,11 @@ export type Drawable =
       /** Where the label goes: at the line's start or (default) its end. */
       labelAt?: 'start' | 'end';
     }
-  | { kind: 'polygon'; points: Point[]; color: string; outline?: string; label?: string; tooltip: string }
+  | {
+      kind: 'polygon'; points: Point[]; color: string; label?: string; tooltip: string;
+      /** A path drawn as a solid line over the fill (the converging side of a squeeze). */
+      edge?: Point[]; outline?: string;
+    }
   | { kind: 'arrow'; t1: number; p1: number; t2: number; p2: number; color: string; label?: string; tooltip: string }
   | { kind: 'marker'; time: number; position: 'above' | 'below'; text: string; color: string; tooltip: string };
 
@@ -44,7 +48,7 @@ const ORANGE: RGB = [255, 167, 38];
 const RESIST: RGB = [239, 154, 154];
 const SUPPORT: RGB = [128, 203, 196];
 const GOLD: RGB = [255, 213, 79];
-const SQUEEZE: RGB = [240, 185, 11];
+const SQUEEZE: RGB = [79, 195, 247];
 const LIQ: RGB = [179, 157, 219];
 const REVERSAL: RGB = [149, 117, 205];
 
@@ -152,7 +156,10 @@ export function markupToDrawables(
   return out;
 }
 
-/** The squeeze as a filled wedge: along the rising lows (falling highs), projected to the level, back along the level. */
+/**
+ * The squeeze as a filled triangle: from the first touch of the level, along the rising lows (falling highs)
+ * to where that line meets the level (projected at most SQUEEZE_PROJECTION_BARS ahead), back along the level.
+ */
 function squeezeWedge(l: Level, ctx: DrawContext): Drawable | null {
   const pts = l.compressionPoints;
   if (!l.compression || !pts || pts.length < 2) return null;
@@ -162,12 +169,15 @@ function squeezeWedge(l: Level, ctx: DrawContext): Drawable | null {
   const tHit = slope !== 0 ? b.time + (l.price - b.price) / slope : cap;
   const tApex = Math.min(Math.max(tHit, b.time), cap);
   const apex = { time: tApex, price: tApex === tHit ? l.price : b.price + slope * (tApex - b.time) };
-  const points: Point[] = [...pts.map((p) => ({ time: p.time, price: p.price })), apex];
+  const edge: Point[] = [...pts.map((p) => ({ time: p.time, price: p.price })), apex];
+  const start = { time: l.compressionStart ?? pts[0].time, price: l.price };
+  const points: Point[] = [start, ...edge];
   if (apex.price !== l.price) points.push({ time: tApex, price: l.price });
-  points.push({ time: pts[0].time, price: l.price });
   return {
-    kind: 'polygon', points, color: rgba(SQUEEZE, 0.2), outline: rgba(SQUEEZE, 0.85), label: 'поджатие',
-    tooltip: `Поджатие к уровню ${fmtPrice(l.price)}: ${l.side === 'resistance' ? 'растущие минимумы' : 'падающие максимумы'}`,
+    kind: 'polygon', points, edge, color: rgba(SQUEEZE, 0.2), outline: rgba(SQUEEZE, 0.85), label: 'поджатие',
+    tooltip: `Поджатие к уровню ${fmtPrice(l.price)}: ${
+      l.side === 'resistance' ? 'максимумы на уровне, минимумы растут' : 'минимумы на уровне, максимумы падают'
+    }`,
   };
 }
 

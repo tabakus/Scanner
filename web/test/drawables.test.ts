@@ -35,16 +35,18 @@ test('breakout level line: tags as label, brighter when squeezed', () => {
   expect(squeezed).toMatchObject({ label: '×4 · поджатие', color: 'rgba(239,154,154,1)' });
 });
 
-test('squeeze is a filled wedge between the rising lows and the level', () => {
+test('squeeze is a filled triangle from the first touch of the level along the rising lows', () => {
   const l = level({
-    price: 110, compression: true, tags: ['×4', 'поджатие'],
+    price: 110, compression: true, tags: ['×4', 'поджатие'], compressionStart: 6000,
     compressionPoints: [{ time: 7000, price: 104 }, { time: 8000, price: 106 }, { time: 9000, price: 108 }],
   });
   const [wedge] = of(draw({ ...empty(), levels: [l] }), 'polygon');
   expect(wedge.points).toEqual([
+    { time: 6000, price: 110 },
     { time: 7000, price: 104 }, { time: 8000, price: 106 }, { time: 9000, price: 108 },
-    { time: 10_000, price: 110 }, { time: 7000, price: 110 },
+    { time: 10_000, price: 110 },
   ]);
+  expect(wedge.edge).toEqual(wedge.points.slice(1));
   expect(wedge.label).toBe('поджатие');
 });
 
@@ -54,8 +56,9 @@ test('squeeze wedge projection is capped 20 bars past the last candle', () => {
     compressionPoints: [{ time: 8000, price: 101 }, { time: 9000, price: 102 }],
   });
   const [wedge] = of(draw({ ...empty(), levels: [l] }), 'polygon');
-  expect(wedge.points.slice(2)).toEqual([
-    { time: 12_000, price: 105 }, { time: 12_000, price: 200 }, { time: 8000, price: 200 },
+  expect(wedge.points).toEqual([
+    { time: 8000, price: 200 }, { time: 8000, price: 101 }, { time: 9000, price: 102 },
+    { time: 12_000, price: 105 }, { time: 12_000, price: 200 },
   ]);
 });
 
@@ -65,7 +68,7 @@ test('support squeeze: falling highs over the level', () => {
     compressionPoints: [{ time: 8000, price: 96 }, { time: 9000, price: 93 }],
   });
   const [wedge] = of(draw({ ...empty(), levels: [l] }), 'polygon');
-  expect(wedge.points.at(-2)).toEqual({ time: 10_000, price: 90 });
+  expect(wedge.points.at(-1)).toEqual({ time: 10_000, price: 90 });
 });
 
 test('fib on the last impulse: 0, 0.382, 0.5, 0.618, 1 with prices, the correction zone and an arrow', () => {

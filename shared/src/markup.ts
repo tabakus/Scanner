@@ -47,6 +47,8 @@ export interface Level {
   compression: boolean;
   /** Swing points of the squeeze (rising lows under resistance / falling highs over support). */
   compressionPoints?: { time: number; price: number }[];
+  /** Time of the first touch of the level in the squeeze (where the triangle starts). */
+  compressionStart?: number;
   breakout?: { time: number; dir: Dir; false: boolean };
   /** What makes this a key level, strongest first: 'PDH', 'PWL', 'PMH', 'Max', 'EQH', '×4', 'HTF ×3'… */
   tags: string[];

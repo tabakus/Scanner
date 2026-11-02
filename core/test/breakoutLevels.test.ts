@@ -7,7 +7,7 @@ import { bars, hl } from './helpers.ts';
 
 const OPTS: BreakoutLevelOpts = {
   lookback: 300, tolAtr: 0.25, minTouches: 3,
-  squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5,
+  squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20,
   maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
 };
 
@@ -29,12 +29,33 @@ test('squeeze under resistance is found, tagged and returns its points', () => {
   expect(level.compressionPoints).toEqual([
     { time: 120_000, price: 7 }, { time: 240_000, price: 8 }, { time: 360_000, price: 9 },
   ]);
+  expect(level.compressionStart).toBe(60_000);
 });
 
-test('two rising lows at the end are a squeeze even after a lower low', () => {
-  const tail = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 6.5], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
-  const [level] = run(tail);
-  expect(level.compressionPoints).toEqual([{ time: 240_000, price: 6.5 }, { time: 360_000, price: 9 }]);
+test('rising highs are a channel, not a squeeze to a horizontal level', () => {
+  const channel = hl([[9.5, 8.5], [10, 9], [9, 7], [10.6, 8.5], [9.5, 8], [11.2, 9.2], [10.8, 9], [10.7, 9.3]]);
+  expect(run(channel, {}, { minScore: 0 }).some((l) => l.compression)).toBe(false);
+});
+
+test('a squeeze to a level with only 2 touches is shown even if the level is weak', () => {
+  const two = hl([[9.5, 8.5], [10, 9], [9, 7], [10.02, 8.5], [9.5, 8], [9.6, 8.9], [9.7, 9.2]]);
+  const [level] = run(two, {}, { minScore: 99 });
+  expect(level).toMatchObject({ price: 10.02, side: 'resistance', touches: 2, compression: true, tags: ['×2', 'поджатие'] });
+  expect(level.compressionPoints).toEqual([{ time: 120_000, price: 7 }, { time: 240_000, price: 8 }]);
+});
+
+test('descending triangle: lows hold a horizontal support while highs fall', () => {
+  const desc = hl([[6.5, 5.5], [6, 5], [8, 6.5], [6.5, 4.98], [7, 6], [5.9, 5.02], [6, 5.4], [5.8, 5.3]]);
+  const [level] = run(desc);
+  expect(level).toMatchObject({ price: 5, side: 'support', compression: true });
+  expect(level.compressionPoints).toEqual([
+    { time: 120_000, price: 8 }, { time: 240_000, price: 7 }, { time: 360_000, price: 6 },
+  ]);
+});
+
+test('no squeeze when any low after the first touch is lower than the previous one', () => {
+  const dip = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 6.5], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
+  expect(run(dip, {}, { minScore: 0 })[0].compression).toBe(false);
 });
 
 test('no squeeze when the latest low is lower', () => {
@@ -74,8 +95,10 @@ test('weak levels below the score threshold are dropped', () => {
   expect(run(flat, {}, { minScore: 6 })).toEqual([]);
 });
 
-test('levels too far from the price are dropped', () => {
-  expect(run(SQUEEZE, {}, { maxDistAtr: 0.2 })).toEqual([]);
+test('levels too far from the price are dropped unless squeezed', () => {
+  const flat = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 6.5], [9.7, 9.3]]);
+  expect(run(flat, {}, { maxDistAtr: 0.2, minScore: 0 })).toEqual([]);
+  expect(run(SQUEEZE, {}, { maxDistAtr: 0.2 })).toHaveLength(1);
 });
 
 test('default settings exist for breakout levels', () => {

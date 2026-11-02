@@ -155,17 +155,19 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
     ctx.closePath();
     ctx.fillStyle = s.color;
     ctx.fill();
-    if (s.outline) {
-      // Outline only the squeeze side (the points before the apex), not the level edge.
-      ctx.strokeStyle = s.outline;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      xy.slice(0, -2).forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x!, y!) : ctx.lineTo(x!, y!)));
-      ctx.stroke();
+    if (s.edge && s.outline) {
+      const exy = s.edge.map((p) => [this.x(p.time), series.priceToCoordinate(p.price)] as const);
+      if (exy.every(([x, y]) => x !== null && y !== null)) {
+        ctx.strokeStyle = s.outline;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        exy.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x!, y!) : ctx.lineTo(x!, y!)));
+        ctx.stroke();
+      }
     }
     if (s.label) {
-      const [x0, y0] = xy[0];
+      const [x0, y0] = xy[1] ?? xy[0];
       this.label(ctx, s.label, x0! + 2, y0! + 12, s.outline ?? s.color, 'left');
     }
   }

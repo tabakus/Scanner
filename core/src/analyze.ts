@@ -36,7 +36,7 @@ export function analyze(
     pools: liquidity,
     extremes: periodExtremes(ctx.daily ?? []),
     htfLevels: ctx.htf ? htfClusters(ctx.htf.candles, s) : [],
-  });
+  }, findSwings(closed, s.squeezeSwingN, 'internal'));
   const atrNow = atrValues[atrValues.length - 1];
   const minImpulse = Number.isFinite(atrNow) ? s.fibMinImpulseAtr * atrNow : 0;
   const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection, minImpulse);

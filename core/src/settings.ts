@@ -22,6 +22,8 @@ export interface AnalysisSettings {
     falseBreakBars: number;
   };
   breakoutLevels: BreakoutLevelOpts;
+  /** Swing size used to spot squeezes (finer than the internal structure so triangles show sooner). */
+  squeezeSwingN: number;
   /** Expected pullback zone as retracement ratios of the impulse. */
   fibCorrection: [number, number];
   /** The auto Fibonacci is drawn on the latest impulse at least this many ATR tall. */
@@ -53,9 +55,10 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   },
   breakoutLevels: {
     lookback: 300, tolAtr: 0.25, minTouches: 3,
-    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5,
+    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20,
     maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
   },
+  squeezeSwingN: 2,
   fibCorrection: [0.382, 0.618],
   fibMinImpulseAtr: 3,
   fibRatios: [0.236, 0.382, 0.5, 0.618, 0.705, 0.786],
