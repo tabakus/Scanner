@@ -1,14 +1,15 @@
 import type { Level, Markup, Zone } from '@sm/shared';
 
-export type LayerId = 'ob' | 'fvg';
+export type LayerId = 'fib' | 'ob' | 'fvg';
 
-/** The only optional layers; everything else (breakout levels, squeezes, liquidity, fib, reversal zones) is always on. */
+/** The optional layers; breakout levels, squeezes, liquidity and reversal zones are always on. */
 export const LAYERS: { id: LayerId; label: string }[] = [
+  { id: 'fib', label: 'Фибо' },
   { id: 'ob', label: 'OB' },
   { id: 'fvg', label: 'FVG' },
 ];
 
-export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set();
+export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(['fib']);
 
 export interface Point {
   time: number;
@@ -104,7 +105,7 @@ export function markupToDrawables(
     });
   }
 
-  if (m.fib) {
+  if (layers.has('fib') && m.fib) {
     const f = m.fib;
     const bull = f.to.price > f.from.price;
     out.push({

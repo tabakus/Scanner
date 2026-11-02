@@ -1,7 +1,7 @@
 import { DEFAULT_LAYERS, LAYERS, type LayerId } from '../chart/drawables.ts';
 
-/** v3: only the OB/FVG toggles remain; older saved selections are ignored. */
-const STORAGE_KEY = 'sm.layers.v3';
+/** v4: Fibonacci became a toggle (on by default); older saved selections are ignored. */
+const STORAGE_KEY = 'sm.layers.v4';
 
 export interface LayerState {
   layers: Set<LayerId>;
@@ -28,7 +28,7 @@ function saveLayerState(s: LayerState): void {
   }
 }
 
-/** Toggle buttons for the optional layers (order blocks, fair value gaps). */
+/** Toggle buttons for the optional layers (Fibonacci, order blocks, fair value gaps). */
 export function renderLayerControls(el: HTMLElement, state: LayerState, onChange: (s: LayerState) => void): void {
   const wrap = document.createElement('div');
   wrap.className = 'layers';

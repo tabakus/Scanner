@@ -23,9 +23,17 @@ const fib = (over: Partial<FibGrid> = {}): FibGrid => ({
 const draw = (m: Markup, layers: ReadonlySet<LayerId> = NONE, htf?: Markup) => markupToDrawables(m, htf, layers, CTX);
 const of = <K extends Drawable['kind']>(d: Drawable[], kind: K) => d.filter((x): x is Extract<Drawable, { kind: K }> => x.kind === kind);
 
-test('only OB and FVG are toggles, both off by default', () => {
-  expect(LAYERS.map((l) => l.id)).toEqual(['ob', 'fvg']);
-  expect(DEFAULT_LAYERS.size).toBe(0);
+const FIB = new Set<LayerId>(['fib']);
+
+test('OB, FVG and Fibonacci are toggles; only Fibonacci is on by default', () => {
+  expect(LAYERS.map((l) => l.id)).toEqual(['fib', 'ob', 'fvg']);
+  expect([...DEFAULT_LAYERS]).toEqual(['fib']);
+});
+
+test('Fibonacci is hidden when its toggle is off', () => {
+  const out = draw({ ...empty(), fib: fib() }, NONE);
+  expect(out.filter((d) => d.kind === 'arrow' || (d.kind === 'segment' && d.label?.includes(' · ')))).toEqual([]);
+  expect(of(out, 'rect')).toEqual([]);
 });
 
 test('breakout level line: tags as label, brighter when squeezed', () => {
@@ -72,7 +80,7 @@ test('support squeeze: falling highs over the level', () => {
 });
 
 test('fib on the last impulse: 0, 0.382, 0.5, 0.618, 1 with prices, the correction zone and an arrow', () => {
-  const out = draw({ ...empty(), fib: fib() });
+  const out = draw({ ...empty(), fib: fib() }, FIB);
   expect(of(out, 'segment').map((s) => s.label)).toEqual(['0 · 200', '0.382 · 161.8', '0.5 · 150', '0.618 · 138.2', '1 · 100']);
   expect(of(out, 'segment').every((s) => s.labelAt === 'start')).toBe(true);
   expect(of(out, 'rect')[0]).toMatchObject({ t1: 5000, t2: null, top: 161.8, bottom: 138.2 });
@@ -82,7 +90,7 @@ test('fib on the last impulse: 0, 0.382, 0.5, 0.618, 1 with prices, the correcti
 });
 
 test('correction arrow points at the retest level when there is one', () => {
-  const [arrow] = of(draw({ ...empty(), fib: fib({ retest: 150 }) }), 'arrow');
+  const [arrow] = of(draw({ ...empty(), fib: fib({ retest: 150 }) }, FIB), 'arrow');
   expect(arrow).toMatchObject({ p2: 150, label: 'коррекция до 150 · ретест' });
 });
 
