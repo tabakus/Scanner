@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import type { Candle, Markup, Timeframe } from '@sm/shared';
-import { analyze, DEFAULT_ANALYSIS } from '../src/index.ts';
+import { analyze } from '../src/index.ts';
 import { bars } from './helpers.ts';
 
 const FIXTURES = new URL('./fixtures/real/', import.meta.url);
@@ -57,35 +57,34 @@ test('does not repaint history', () => {
   }
 });
 
-test('levels are strong key levels: at most 2 on each side of the price', () => {
-  const candles = load('BTCUSDT-15m.json');
-  const m = analyze(candles, '15m');
-  const close = candles[candles.length - 1].close;
-  expect(m.levels.filter((l) => l.price > close).length).toBeLessThanOrEqual(2);
-  expect(m.levels.filter((l) => l.price <= close).length).toBeLessThanOrEqual(2);
-  const strong = (l: Markup['levels'][number]) =>
-    l.tags.length >= 2 || l.touches >= 4 || l.tags.some((t) => /^P[WM][HL]$/.test(t) || t.startsWith('HTF '));
-  expect(m.levels.every(strong)).toBe(true);
+test('levels are unbroken breakout levels near the price: at most 2 per side', () => {
+  for (const [file, tf] of [['BTCUSDT-15m.json', '15m'], ['ETHUSDT-5m.json', '5m'], ['SOLUSDT-1h.json', '1h']] as const) {
+    const candles = load(file);
+    const m = analyze(candles, tf);
+    const close = candles[candles.length - 1].close;
+    expect(m.levels.filter((l) => l.side === 'resistance').length).toBeLessThanOrEqual(2);
+    expect(m.levels.filter((l) => l.side === 'support').length).toBeLessThanOrEqual(2);
+    for (const l of m.levels) {
+      expect(l.side === 'resistance' ? l.price > close : l.price <= close).toBe(true);
+      expect(l.touches).toBeGreaterThanOrEqual(3);
+      expect(l.tags[0]).toBe('×' + l.touches);
+      if (l.compression) expect(l.compressionPoints!.length).toBeGreaterThanOrEqual(2);
+    }
+  }
 });
 
-test('daily context adds previous day high', () => {
+test('daily extreme at a breakout level adds its tag', () => {
   const candles = load('BTCUSDT-15m.json');
-  const close = candles[candles.length - 1].close;
+  const [level] = analyze(candles, '15m').levels;
+  expect(level).toBeDefined();
   const DAY = 86_400_000;
   const today = Math.floor(candles[candles.length - 1].time / DAY) * DAY;
   const daily: Candle[] = [
-    { time: today - DAY, open: close, high: close * 1.001, low: close * 0.99, close, volume: 1, closed: true },
-    { time: today, open: close, high: close, low: close, close, volume: 1, closed: false },
+    { time: today - DAY, open: level.price, high: level.price, low: level.price, close: level.price, volume: 1, closed: true },
+    { time: today, open: level.price, high: level.price, low: level.price, close: level.price, volume: 1, closed: false },
   ];
-  const all = { ...DEFAULT_ANALYSIS, keyLevels: { ...DEFAULT_ANALYSIS.keyLevels, strongOnly: false } };
-  const pdh = analyze(candles, '15m', all, { daily }).levels.find((l) => l.tags.includes('PDH'));
-  expect(pdh?.price).toBeCloseTo(close * 1.001, 6);
-});
-
-test('htf context adds HTF clustered levels', () => {
-  const candles = load('BTCUSDT-15m.json');
-  const m = analyze(candles, '15m', undefined, { htf: { candles, tf: '1h' } });
-  expect(m.levels.some((l) => l.tags.some((t) => t.startsWith('HTF ×')))).toBe(true);
+  const tagged = analyze(candles, '15m', undefined, { daily }).levels.find((l) => l.price === level.price);
+  expect(tagged?.tags).toEqual(expect.arrayContaining(['PDH']));
 });
 
 test('smoke on real fixtures', () => {

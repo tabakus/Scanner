@@ -1,3 +1,5 @@
+import type { BreakoutLevelOpts } from './breakoutLevels.ts';
+
 export interface AnalysisSettings {
   atrPeriod: number;
   swingExternal: number;
@@ -19,7 +21,7 @@ export interface AnalysisSettings {
     rvolPeriod: number;
     falseBreakBars: number;
   };
-  keyLevels: { mergeAtr: number; maxPerSide: number; strongOnly: boolean };
+  breakoutLevels: BreakoutLevelOpts;
   /** Expected pullback zone as retracement ratios of the impulse. */
   fibCorrection: [number, number];
   fibRatios: number[];
@@ -47,7 +49,11 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
     rvolPeriod: 20,
     falseBreakBars: 3,
   },
-  keyLevels: { mergeAtr: 0.5, maxPerSide: 2, strongOnly: true },
+  breakoutLevels: {
+    lookback: 300, tolAtr: 0.25, minTouches: 3,
+    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5,
+    maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
+  },
   fibCorrection: [0.382, 0.618],
   fibRatios: [0.236, 0.382, 0.5, 0.618, 0.705, 0.786],
   fibOte: [0.62, 0.79],

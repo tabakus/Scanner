@@ -2,7 +2,8 @@ import { tfToMs, type Candle, type Markup, type StructureBreak, type SwingPoint,
 import { atr } from './atr.ts';
 import { buildFib, findRetest } from './fib.ts';
 import { findFvgs } from './fvg.ts';
-import { clusterCandidates, periodExtremes, poolCandidates, rangeExtremes, selectKeyLevels } from './keyLevels.ts';
+import { findBreakoutLevels } from './breakoutLevels.ts';
+import { periodExtremes } from './keyLevels.ts';
 import { findLevels } from './levels.ts';
 import { findLiquidity } from './liquidity.ts';
 import { findOrderBlocks } from './orderBlocks.ts';
@@ -31,17 +32,14 @@ export function analyze(
   const int = detectStructure(closed, intSwings, s.swingInternal, { breakBy: s.breakBy });
   const liquidity = findLiquidity(closed, [...intSwings, ...extSwings], atrValues, { eqTolAtr: s.eqTolAtr, tfMs: tfToMs(tf) });
 
-  const candidates = [
-    ...clusterCandidates(findLevels(closed, extSwings, atrValues, s.levels)),
-    ...(ctx.htf ? clusterCandidates(htfClusters(ctx.htf.candles, s), 'HTF ') : []),
-    ...periodExtremes(ctx.daily ?? []),
-    ...rangeExtremes(closed),
-    ...poolCandidates(liquidity),
-  ];
-
-  const levels = selectKeyLevels(closed, atrValues, intSwings, candidates, s.keyLevels, s.levels);
+  const levels = findBreakoutLevels(closed, atrValues, intSwings, s.breakoutLevels, {
+    pools: liquidity,
+    extremes: periodExtremes(ctx.daily ?? []),
+    htfLevels: ctx.htf ? htfClusters(ctx.htf.candles, s) : [],
+  });
   const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection);
-  const retest = fib ? findRetest(fib, levels) : undefined;
+  // Retest target: any tested level the impulse broke through (breakout levels are unbroken by definition).
+  const retest = fib ? findRetest(fib, findLevels(closed, intSwings, atrValues, s.levels)) : undefined;
   if (fib && retest !== undefined) fib.retest = retest;
 
   return {
