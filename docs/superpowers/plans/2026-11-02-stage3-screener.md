@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Только публичные эндпоинты Binance USDT-M: `GET /fapi/v1/ticker/24hr` (вес 40, все монеты), `GET /fapi/v1/openInterest?symbol=` (вес 1), `GET /fapi/v1/premiumIndex` (вес 10, все монеты), `klines`.
-- Отбор: `contractType = PERPETUAL`, `quoteAsset = USDT`, `status = TRADING`, суточный оборот (`quoteVolume`) **≥ $50 000 000**. Пересмотр раз в час.
+- Отбор: `contractType = PERPETUAL`, `quoteAsset = USDT`, `status = TRADING`, суточный оборот (`quoteVolume`) **≥ $100 000 000**. Пересмотр раз в час.
 - История на монету при старте: 1440 свечей 1m, 300 свечей 15m и 40 дневных (для PDH/PWH у уровней). Загрузка последовательная, лимит веса соблюдает `BinanceRest` (> 1800 — пауза до следующей минуты).
 - Балл = 100 × (0.30·Объём + 0.25·Волатильность + 0.20·OI + 0.25·Уровень), каждый компонент — перцентиль 0..1 среди готовых монет.
   - Объём: перцентиль RVOL15 = объём последних 15 мин / (объём 24 ч / 96).
@@ -111,7 +111,7 @@
   - Внутри: `refreshUniverse()` раз в час (новые — подписка и докачка, ушедшие — отписка и удаление строки); на каждой `kline` 1m — upsert в 1m и обновление текущего 15m-бакета через `aggregate`; таймер пересчёта раз в минуту; опрос OI с шагом `60 000 / n` мс по кругу, история OI на монету — 61 отсчёт; фандинг раз в минуту. Ошибки опросов — событие `error`, данные просто не обновляются.
 
 - [ ] **Step 1: Написать падающие тесты** (фейковые rest/stream, `vi.useFakeTimers()`):
-  - `selects liquid USDT perpetuals by quote volume` — тикеры с оборотом 60 млн и 10 млн → в `rows` только первый.
+  - `selects liquid USDT perpetuals by quote volume` — тикеры с оборотом 120 млн и 60 млн → в `rows` только первый (порог $100 млн).
   - `subscribes to 1m klines and backfills history`.
   - `recomputes and emits rows every minute` — после 62 с событие `update`, строка `ready` с баллом.
   - `keeps rows when OI polling fails` — `fetchOpenInterest` бросает → строки есть, `oiChg1h: null`.
