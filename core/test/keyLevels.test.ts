@@ -5,6 +5,7 @@ import {
   poolCandidates,
   rangeExtremes,
   selectKeyLevels,
+  type KeyLevelOpts,
   type LevelCandidate,
 } from '../src/keyLevels.ts';
 import { DEFAULT_ANALYSIS } from '../src/settings.ts';
@@ -22,7 +23,7 @@ function cand(price: number, tag: string, weight = 1, time = 0): LevelCandidate 
 /** 20 flat candles closing at 100 with ATR 1. */
 const FLAT = bars(Array.from({ length: 20 }, () => [100, 100.5, 99.5, 100] as [number, number, number, number]));
 const ATR = new Array(20).fill(1);
-const select = (cs: LevelCandidate[], opts = OPTS) =>
+const select = (cs: LevelCandidate[], opts: KeyLevelOpts = OPTS) =>
   selectKeyLevels(FLAT, ATR, [], cs, opts, DEFAULT_ANALYSIS.levels);
 
 test('periodExtremes takes previous day, week and month from daily candles', () => {

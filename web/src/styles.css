@@ -101,3 +101,6 @@ html, body {
   pointer-events: none;
   white-space: nowrap;
 }
+
+#header .fib-tool { display: flex; gap: 2px; }
+#header .fib-tool button.on { color: var(--accent); background: #1e2329; }

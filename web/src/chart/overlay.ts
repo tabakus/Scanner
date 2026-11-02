@@ -107,6 +107,10 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
       ctx.font = '10px system-ui, sans-serif';
       ctx.textBaseline = 'bottom';
       for (const s of this.shapes) {
+        if (s.kind === 'line') {
+          this.line(ctx, series, s);
+          continue;
+        }
         const x1 = this.x(s.t1) ?? 0;
         const x2 = s.t2 === null ? mediaSize.width : (this.x(s.t2) ?? mediaSize.width);
         if (x2 < 0 || x1 > mediaSize.width) continue;
@@ -135,6 +139,21 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
       }
       ctx.setLineDash([]);
     });
+  }
+
+  private line(ctx: CanvasRenderingContext2D, series: ISeriesApi<'Candlestick'>, s: Extract<Shape, { kind: 'line' }>): void {
+    const x1 = this.x(s.t1);
+    const x2 = this.x(s.t2);
+    const y1 = series.priceToCoordinate(s.p1);
+    const y2 = series.priceToCoordinate(s.p2);
+    if (x1 === null || x2 === null || y1 === null || y2 === null) return;
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1;
+    ctx.setLineDash(s.dash ? [3, 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
   }
 
   private label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, align: CanvasTextAlign): void {

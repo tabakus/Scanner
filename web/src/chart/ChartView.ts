@@ -8,7 +8,8 @@ import {
 } from 'lightweight-charts';
 import type { Candle, Markup } from '@sm/shared';
 import { toChartTime } from './bars.ts';
-import { hitTest, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
+import { hitTest, manualFibDrawables, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
+import type { ManualFib } from './fibTool.ts';
 import { Overlay } from './overlay.ts';
 
 const UP = '#26a69a';
@@ -22,12 +23,15 @@ export class ChartView {
   private readonly overlay: Overlay;
   private readonly tooltip: HTMLElement;
   private times: number[] = [];
+  private bars: Candle[] = [];
+  private tfMs = 60_000;
+  private manualFib: ManualFib | null = null;
   private markup?: Markup;
   private htfMarkup?: Markup;
   private layers: ReadonlySet<LayerId> = new Set();
   private drawables: Drawable[] = [];
 
-  constructor(private readonly el: HTMLElement) {
+  constructor(readonly el: HTMLElement) {
     this.chart = createChart(el, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: '#0b0e11' }, textColor: '#b7bdc6' },
@@ -51,18 +55,36 @@ export class ChartView {
   }
 
   setData(candles: Candle[]): void {
+    this.bars = [...candles];
     this.times = candles.map((c) => c.time);
-    const tfMs = candles.length > 1 ? candles[1].time - candles[0].time : 60_000;
-    this.overlay.setTimes(this.times, tfMs);
+    this.tfMs = candles.length > 1 ? candles[1].time - candles[0].time : 60_000;
+    this.overlay.setTimes(this.times, this.tfMs);
     this.candles.setData(candles.map(toCandle));
     this.volume.setData(candles.map(toVolume));
     this.chart.timeScale().scrollToRealTime();
   }
 
   update(bar: Candle): void {
-    if (bar.time > this.times[this.times.length - 1]) this.times.push(bar.time);
+    const last = this.bars[this.bars.length - 1];
+    if (!last || bar.time > last.time) {
+      this.bars.push(bar);
+      this.times.push(bar.time);
+    } else if (bar.time === last.time) {
+      this.bars[this.bars.length - 1] = bar;
+    }
     this.candles.update(toCandle(bar));
     this.volume.update(toVolume(bar));
+  }
+
+  /** Candle at a logical bar index (for the Fibonacci tool's snapping). */
+  candleAt(index: number): Candle | undefined {
+    return this.bars[index];
+  }
+
+  /** The hand-drawn Fibonacci grid, or null to clear it. */
+  setManualFib(fib: ManualFib | null): void {
+    this.manualFib = fib;
+    this.redraw();
   }
 
   setMarkup(markup: Markup | undefined, htfMarkup: Markup | undefined): void {
@@ -77,9 +99,11 @@ export class ChartView {
   }
 
   private redraw(): void {
+    const last = this.bars[this.bars.length - 1];
+    const ctx = { price: last?.close ?? 0, lastTime: last?.time ?? 0, tfMs: this.tfMs };
     this.drawables = [
-      ...(this.htfMarkup ? markupToDrawables(this.htfMarkup, this.layers, { htf: true }) : []),
-      ...(this.markup ? markupToDrawables(this.markup, this.layers, { htf: false }) : []),
+      ...(this.markup ? markupToDrawables(this.markup, this.htfMarkup, this.layers, ctx) : []),
+      ...(this.manualFib ? manualFibDrawables(this.manualFib.a, this.manualFib.b) : []),
     ];
     this.overlay.render(this.drawables);
   }

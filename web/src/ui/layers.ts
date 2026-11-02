@@ -1,7 +1,8 @@
 import { TIMEFRAMES, isTimeframe, type Timeframe } from '@sm/shared';
 import { DEFAULT_LAYERS, LAYERS, type LayerId } from '../chart/drawables.ts';
 
-const STORAGE_KEY = 'sm.layers';
+/** v2: the breakout-focused layer set; older saved selections are ignored. */
+const STORAGE_KEY = 'sm.layers.v2';
 
 export interface LayerState {
   layers: Set<LayerId>;

@@ -4,6 +4,7 @@ import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
 import { loadLayerState, renderLayerControls } from './ui/layers.ts';
+import { FibTool, loadManualFib, saveManualFib } from './chart/fibTool.ts';
 import { ServerSocket } from './ws.ts';
 import './styles.css';
 
@@ -52,6 +53,32 @@ renderLayerControls(headerEl, layerState, (s, htfChanged) => {
   if (htfChanged) void open(target().symbol, target().tf);
 });
 
+// Hand-drawn Fibonacci: "✎ Фибо" arms the tool, drag from impulse start to end; "✕" clears it.
+const fibButtons = document.createElement('div');
+fibButtons.className = 'fib-tool';
+const drawBtn = document.createElement('button');
+drawBtn.textContent = '✎ Фибо';
+drawBtn.title = 'Натянуть сетку Фибоначчи: зажмите мышь в начале импульса и тяните до конца (Esc — отмена)';
+const clearBtn = document.createElement('button');
+clearBtn.textContent = '✕';
+clearBtn.title = 'Убрать сетку Фибоначчи';
+fibButtons.append(drawBtn, clearBtn);
+headerEl.append(fibButtons);
+
+const fibTool = new FibTool(
+  view,
+  (fib, final) => {
+    view.setManualFib(fib);
+    if (final) saveManualFib(state.symbol, state.tf, fib);
+  },
+  (armed) => drawBtn.classList.toggle('on', armed),
+);
+drawBtn.addEventListener('click', () => fibTool.setArmed(!fibTool.isArmed));
+clearBtn.addEventListener('click', () => {
+  saveManualFib(state.symbol, state.tf, null);
+  view.setManualFib(null);
+});
+
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
   header.setError('');
@@ -60,6 +87,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);
+    view.setManualFib(loadManualFib(symbol, tf));
   } catch (err) {
     header.setError(err instanceof Error ? err.message : String(err));
     header.show(state.symbol, state.tf);
