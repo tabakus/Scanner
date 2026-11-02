@@ -7,7 +7,7 @@ import { bars, hl } from './helpers.ts';
 
 const OPTS: BreakoutLevelOpts = {
   lookback: 300, tolAtr: 0.25, minTouches: 3,
-  squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20,
+  squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20, squeezeMinTouches: 3,
   maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
 };
 
@@ -20,7 +20,7 @@ function run(candles: Candle[], boosts: Boosts = {}, opts: Partial<BreakoutLevel
 }
 
 // Resistance ~10 touched at idx 1, 3, 5; swing lows rise 7 → 8 → 9; last close 9.5.
-const SQUEEZE = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 9], [9.7, 9.3]]);
+const SQUEEZE = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 9], [9.9, 9.6]]);
 
 test('squeeze under resistance is found, tagged and returns its points', () => {
   const [level] = run(SQUEEZE);
@@ -37,15 +37,20 @@ test('rising highs are a channel, not a squeeze to a horizontal level', () => {
   expect(run(channel, {}, { minScore: 0 }).some((l) => l.compression)).toBe(false);
 });
 
-test('a squeeze to a level with only 2 touches is shown even if the level is weak', () => {
+test('two touches of the level are not a squeeze by default', () => {
   const two = hl([[9.5, 8.5], [10, 9], [9, 7], [10.02, 8.5], [9.5, 8], [9.6, 8.9], [9.7, 9.2]]);
-  const [level] = run(two, {}, { minScore: 99 });
+  expect(run(two, {}, { minScore: 0 }).some((l) => l.compression)).toBe(false);
+});
+
+test('a squeeze is shown even if the level is weak (min touches lowered to 2)', () => {
+  const two = hl([[9.5, 8.5], [10, 9], [9, 7], [10.02, 8.5], [9.5, 8], [9.6, 8.9], [9.7, 9.2]]);
+  const [level] = run(two, {}, { minScore: 99, squeezeMinTouches: 2 });
   expect(level).toMatchObject({ price: 10.02, side: 'resistance', touches: 2, compression: true, tags: ['×2', 'поджатие'] });
   expect(level.compressionPoints).toEqual([{ time: 120_000, price: 7 }, { time: 240_000, price: 8 }]);
 });
 
 test('descending triangle: lows hold a horizontal support while highs fall', () => {
-  const desc = hl([[6.5, 5.5], [6, 5], [8, 6.5], [6.5, 4.98], [7, 6], [5.9, 5.02], [6, 5.4], [5.8, 5.3]]);
+  const desc = hl([[6.5, 5.5], [6, 5], [8, 6.5], [6.5, 4.98], [7, 6], [5.9, 5.02], [6, 5.4], [5.5, 5.3]]);
   const [level] = run(desc);
   expect(level).toMatchObject({ price: 5, side: 'support', compression: true });
   expect(level.compressionPoints).toEqual([
@@ -101,6 +106,17 @@ test('levels too far from the price are dropped unless squeezed', () => {
   expect(run(SQUEEZE, {}, { maxDistAtr: 0.2 })).toHaveLength(1);
 });
 
+test('no squeeze once a candle undercuts the rising lows line', () => {
+  // Last closed candle dips to 9.2 while the line through the lows 7 → 8 → 9 is at 9.5 there.
+  const undercut = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [9.95, 9.2], [9.8, 9], [9.9, 9.6], [9.85, 9.2]]);
+  expect(run(undercut, {}, { minScore: 0 }).some((l) => l.compression)).toBe(false);
+});
+
+test('no squeeze once a candle pierces the level beyond the tolerance', () => {
+  const pierced = hl([[9.5, 8.5], [10, 9], [9, 7], [10.05, 8.5], [9.5, 8], [10.6, 9.2], [9.8, 9], [9.9, 9.6]]);
+  expect(run(pierced, {}, { minScore: 0 }).some((l) => l.compression)).toBe(false);
+});
+
 test('default settings exist for breakout levels', () => {
-  expect(DEFAULT_ANALYSIS.breakoutLevels).toMatchObject({ maxPerSide: 2, minTouches: 3, squeezeDistAtr: 1.5 });
+  expect(DEFAULT_ANALYSIS.breakoutLevels).toMatchObject({ maxPerSide: 2, minTouches: 3, squeezeDistAtr: 1.5, squeezeMinTouches: 3 });
 });

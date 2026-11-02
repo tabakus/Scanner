@@ -87,6 +87,11 @@ test('daily extreme at a breakout level adds its tag', () => {
   expect(tagged?.tags).toEqual(expect.arrayContaining(['PDH']));
 });
 
+test('XRP 4h regression: no squeeze after price undercut the rising lows', () => {
+  const m = analyze(load('XRPUSDT-4h.json'), '4h');
+  expect(m.levels.filter((l) => l.compression)).toEqual([]);
+});
+
 test('smoke on real fixtures', () => {
   const files = readdirSync(FIXTURES).filter((f) => f.endsWith('.json'));
   expect(files.length).toBeGreaterThanOrEqual(3);

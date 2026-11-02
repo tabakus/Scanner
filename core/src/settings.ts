@@ -55,7 +55,7 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   },
   breakoutLevels: {
     lookback: 300, tolAtr: 0.25, minTouches: 3,
-    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20,
+    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20, squeezeMinTouches: 3,
     maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
   },
   squeezeSwingN: 2,

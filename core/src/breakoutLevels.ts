@@ -19,6 +19,8 @@ export interface BreakoutLevelOpts {
   squeezeTolAtr: number;
   /** The last touch of a squeezed level must be at most this many bars old. */
   squeezeRecentBars: number;
+  /** Touches of the horizontal level needed for a squeeze. */
+  squeezeMinTouches: number;
   /** Levels further than this (× ATR) from the price are not shown. */
   maxDistAtr: number;
   maxPerSide: number;
@@ -47,6 +49,8 @@ export interface Squeeze {
 }
 
 const FRESH_BARS = 50;
+/** Wicks may cross the squeeze line by this × ATR. */
+const LINE_TOL_ATR = 0.1;
 
 /**
  * Levels worth trading the breakout of, best `maxPerSide` above and below the price:
@@ -176,7 +180,7 @@ export function findSqueezes(
         level = up ? Math.max(level, p) : Math.min(level, p);
       }
     }
-    if (touches.length < 2) continue;
+    if (touches.length < opts.squeezeMinTouches) continue;
 
     const first = touches[0].index;
     const points = swings
@@ -189,11 +193,41 @@ export function findSqueezes(
     if (!converging) continue;
 
     if (brokenSince(candles, first, level, side, opts.breakoutAtr * atrNow)) continue;
+    if (!boundariesHold(candles, side, level, tol, first, points, LINE_TOL_ATR * atrNow)) continue;
     const dist = up ? level - candles[last].close : candles[last].close - level;
     if (dist < 0 || dist > opts.squeezeDistAtr * atrNow) continue;
     out.push({ side, price: level, touches, points });
   }
   return out;
+}
+
+/**
+ * Whether the triangle is intact: since the first touch no wick pierced the level by more than `tol`, and since
+ * the first converging swing no wick crossed the line through the converging swings (extended past the last one)
+ * by more than `lineTol`.
+ */
+function boundariesHold(
+  candles: readonly Candle[],
+  side: Level['side'],
+  level: number,
+  tol: number,
+  firstTouch: number,
+  points: readonly IndexedSwing[],
+  lineTol: number,
+): boolean {
+  const up = side === 'resistance';
+  const lineAt = (i: number) => {
+    let k = points.findIndex((p) => p.index >= i);
+    if (k <= 0) k = k === 0 ? 1 : points.length - 1;
+    const [a, b] = [points[k - 1], points[k]];
+    return a.price + ((b.price - a.price) * (i - a.index)) / (b.index - a.index);
+  };
+  for (let i = firstTouch + 1; i < candles.length; i++) {
+    const c = candles[i];
+    if (up ? c.high > level + tol : c.low < level - tol) return false;
+    if (i > points[0].index && (up ? c.low < lineAt(i) - lineTol : c.high > lineAt(i) + lineTol)) return false;
+  }
+  return true;
 }
 
 /** Whether any candle after `from` closed beyond the level by more than `margin`. */
