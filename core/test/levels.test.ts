@@ -44,6 +44,11 @@ const FALLING_ATR = [2, 2, 2, 2, 2, 1.5, 1.2, 1];
 test('detects compression under resistance', () => {
   const [level] = levels(hl(SQUEEZE), {}, FALLING_ATR);
   expect(level).toMatchObject({ price: 10, side: 'resistance', compression: true });
+  expect(level.compressionPoints).toEqual([
+    { time: 120_000, price: 7 },
+    { time: 240_000, price: 8 },
+    { time: 360_000, price: 9 },
+  ]);
 });
 
 test('no compression when lows not rising', () => {

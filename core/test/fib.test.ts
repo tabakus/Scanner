@@ -1,4 +1,5 @@
-import { buildFib } from '../src/fib.ts';
+import type { Level } from '@sm/shared';
+import { buildFib, findRetest } from '../src/fib.ts';
 import type { IndexedBreak } from '../src/structure.ts';
 import { hl } from './helpers.ts';
 
@@ -30,6 +31,25 @@ test('bearish grid mirrored', () => {
   expect(fib.to).toEqual({ time: 300_000, price: 0 });
   expect(fib.levels.find((l) => l.ratio === 0.618)!.price).toBeCloseTo(61.8, 10);
   expect(fib.equilibrium).toBe(50);
+});
+
+test('expected correction zone is 0.382–0.618 of the impulse', () => {
+  const fib = buildFib(BULL, [brk('bull', 1, 4)], RATIOS, OTE)!;
+  expect(fib.correction.top).toBeCloseTo(161.8, 10);
+  expect(fib.correction.bottom).toBeCloseTo(138.2, 10);
+});
+
+test('findRetest picks a level broken in the impulse direction inside the correction range', () => {
+  const fib = buildFib(BULL, [brk('bull', 1, 4)], RATIOS, OTE)!;
+  const lvl = (price: number, dir: 'bull' | 'bear', isFalse = false): Level => ({
+    price, side: 'support', touches: 3, strength: 3, firstTime: 0, lastTouchTime: 0, compression: false, tags: ['PDH'],
+    breakout: { time: 1, dir, false: isFalse },
+  });
+  expect(findRetest(fib, [lvl(150, 'bull')])).toBe(150);
+  expect(findRetest(fib, [lvl(150, 'bear')])).toBeUndefined();
+  expect(findRetest(fib, [lvl(150, 'bull', true)])).toBeUndefined();
+  expect(findRetest(fib, [lvl(195, 'bull')])).toBeUndefined(); // shallower than 0.236
+  expect(findRetest(fib, [lvl(170, 'bull'), lvl(140, 'bull')])).toBe(170); // nearest to the end of the impulse
 });
 
 test('null without external break', () => {

@@ -55,7 +55,7 @@ export function findLevels(
       strength: cluster.length * Math.max(0.1, 1 - (last - lastTouch) / opts.lookback),
       firstTime: candles[first].time,
       lastTouchTime: candles[lastTouch].time,
-      compression: isCompressed(candles, swings, atrValues, side, price, first, opts),
+      ...compressionFields(candles, swings, atrValues, side, price, first, opts),
       tags: [],
     };
     const breakout = findBreakout(candles, atrValues, price, lastTouch, opts);
@@ -65,7 +65,8 @@ export function findLevels(
   return levels.sort((a, b) => b.strength - a.strength);
 }
 
-export function isCompressed(
+/** Squeeze swing points toward the level, or null when there is no compression. */
+export function compressionSwings(
   candles: readonly Candle[],
   swings: readonly IndexedSwing[],
   atrValues: readonly number[],
@@ -73,22 +74,36 @@ export function isCompressed(
   price: number,
   first: number,
   opts: LevelOpts,
-): boolean {
+): IndexedSwing[] | null {
   const last = candles.length - 1;
-  if (last - opts.compressionAtrBars < 0 || !(atrValues[last] < atrValues[last - opts.compressionAtrBars])) return false;
+  if (last - opts.compressionAtrBars < 0 || !(atrValues[last] < atrValues[last - opts.compressionAtrBars])) return null;
   const dist = side === 'resistance' ? price - candles[last].close : candles[last].close - price;
-  if (dist < 0 || dist > opts.compressionDistAtr * atrValues[last]) return false;
+  if (dist < 0 || dist > opts.compressionDistAtr * atrValues[last]) return null;
 
   const kind = side === 'resistance' ? 'low' : 'high';
   const pts = swings
     .filter((s) => s.kind === kind && s.index > first)
     .sort((a, b) => a.index - b.index)
     .slice(-opts.compressionSwings);
-  if (pts.length < opts.compressionSwings) return false;
+  if (pts.length < opts.compressionSwings) return null;
   for (let i = 1; i < pts.length; i++) {
-    if (side === 'resistance' ? pts[i].price <= pts[i - 1].price : pts[i].price >= pts[i - 1].price) return false;
+    if (side === 'resistance' ? pts[i].price <= pts[i - 1].price : pts[i].price >= pts[i - 1].price) return null;
   }
-  return true;
+  return pts;
+}
+
+/** Level fields describing a squeeze toward it. */
+export function compressionFields(
+  candles: readonly Candle[],
+  swings: readonly IndexedSwing[],
+  atrValues: readonly number[],
+  side: Level['side'],
+  price: number,
+  first: number,
+  opts: LevelOpts,
+): Pick<Level, 'compression' | 'compressionPoints'> {
+  const pts = compressionSwings(candles, swings, atrValues, side, price, first, opts);
+  return pts ? { compression: true, compressionPoints: pts.map((p) => ({ time: p.time, price: p.price })) } : { compression: false };
 }
 
 /** First close beyond the level (away from the side price was on at the last touch) with enough volume. */

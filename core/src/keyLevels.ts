@@ -1,5 +1,5 @@
 import type { Candle, Level, LiquidityPool } from '@sm/shared';
-import { findBreakout, isCompressed, type LevelOpts } from './levels.ts';
+import { compressionFields, findBreakout, type LevelOpts } from './levels.ts';
 import type { IndexedSwing } from './swings.ts';
 
 const DAY = 86_400_000;
@@ -29,6 +29,18 @@ export interface KeyLevelOpts {
   mergeAtr: number;
   /** Levels kept on each side of the price. */
   maxPerSide: number;
+  /** Keep only clear levels (see isStrong). */
+  strongOnly?: boolean;
+}
+
+const STRONG_ALONE = new Set(['PWH', 'PWL', 'PMH', 'PML']);
+
+/**
+ * A clear level: a weekly/monthly extreme, several independent reasons, 4+ touches, or confirmed by the HTF.
+ * Lone daily extremes, range extremes, equal highs/lows or 3-touch clusters are too weak to draw.
+ */
+function isStrong(m: { tags: string[]; touches: number }): boolean {
+  return m.tags.length >= 2 || m.touches >= 4 || m.tags.some((t) => STRONG_ALONE.has(t) || t.startsWith('HTF '));
 }
 
 const PERIOD_WEIGHT = { D: 3, W: 4, M: 5 } as const;
@@ -135,8 +147,9 @@ export function selectKeyLevels(
     };
   });
 
+  const pool = opts.strongOnly ? merged.filter(isStrong) : merged;
   const pick = (side: (m: (typeof merged)[number]) => boolean) =>
-    merged
+    pool
       .filter(side)
       .sort((a, b) => Math.abs(a.price - close) - Math.abs(b.price - close) || b.weight - a.weight)
       .slice(0, opts.maxPerSide);
@@ -153,7 +166,7 @@ export function selectKeyLevels(
       strength: m.weight,
       firstTime: m.firstTime,
       lastTouchTime: m.lastTouchTime,
-      compression: isCompressed(candles, swings, atrValues, side, m.price, firstIndex, levelOpts),
+      ...compressionFields(candles, swings, atrValues, side, m.price, firstIndex, levelOpts),
       tags: m.tags,
     };
     const breakout = findBreakout(candles, atrValues, m.price, touchIndex, levelOpts);

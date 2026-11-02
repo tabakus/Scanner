@@ -54,6 +54,27 @@ test('default settings merge candidates up to 0.5 ATR apart', () => {
   expect(levels.map((l) => l.tags)).toEqual([['PDH', '×3'], ['PWH']]);
 });
 
+test('strong filter keeps only clear levels', () => {
+  const touched = (price: number, tag: string, touches: number): LevelCandidate => ({ ...cand(price, tag), touches });
+  const levels = select([
+    touched(101, '×3', 3), // lone weak cluster
+    cand(102, 'EQH', 3), // lone pool
+    cand(103, 'Max', 3), // lone range extreme
+    cand(104, 'PDH', 3), // lone daily extreme
+    cand(97, 'PWL', 4), // weekly extreme
+    touched(96, '×4', 4), // 4 touches
+    cand(95, 'HTF ×3', 2), // confirmed by HTF
+    cand(105, 'PDH', 3), cand(105.1, '×3', 2), // two reasons
+  ], { mergeAtr: 0.25, maxPerSide: 3, strongOnly: true });
+  expect(levels.map((l) => l.tags.join(' · ')).sort()).toEqual(['HTF ×3', 'PDH · ×3', 'PWL', '×4']);
+});
+
+test('default settings keep 2 strong levels per side', () => {
+  const cs = [101, 102, 103, 99, 98, 97].map((p) => cand(p, p > 100 ? 'PWH' : 'PWL', 4));
+  const prices = select(cs, DEFAULT_ANALYSIS.keyLevels).map((l) => l.price).sort((a, b) => a - b);
+  expect(prices).toEqual([98, 99, 101, 102]);
+});
+
 test('keeps at most 3 nearest above and below', () => {
   const cs = [101, 102, 103, 104, 105, 99, 98, 97, 96].map((p) => cand(p, `L${p}`));
   const prices = select(cs).map((l) => l.price).sort((a, b) => a - b);

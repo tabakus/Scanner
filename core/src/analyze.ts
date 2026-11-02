@@ -1,6 +1,6 @@
 import { tfToMs, type Candle, type Markup, type StructureBreak, type SwingPoint, type Timeframe } from '@sm/shared';
 import { atr } from './atr.ts';
-import { buildFib } from './fib.ts';
+import { buildFib, findRetest } from './fib.ts';
 import { findFvgs } from './fvg.ts';
 import { clusterCandidates, periodExtremes, poolCandidates, rangeExtremes, selectKeyLevels } from './keyLevels.ts';
 import { findLevels } from './levels.ts';
@@ -39,14 +39,19 @@ export function analyze(
     ...poolCandidates(liquidity),
   ];
 
+  const levels = selectKeyLevels(closed, atrValues, intSwings, candidates, s.keyLevels, s.levels);
+  const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection);
+  const retest = fib ? findRetest(fib, levels) : undefined;
+  if (fib && retest !== undefined) fib.retest = retest;
+
   return {
     swings: [...extSwings, ...intSwings].sort((a, b) => a.time - b.time).map(stripSwing),
     breaks: [...ext.breaks, ...int.breaks].sort((a, b) => a.breakTime - b.breakTime).map(stripBreak),
     orderBlocks: findOrderBlocks(closed, [...ext.breaks, ...int.breaks], { zone: s.obZone, maxPerSide: s.obMaxPerSide }),
     fvgs: findFvgs(closed, atrValues, { minAtr: s.fvgMinAtr }),
     liquidity,
-    levels: selectKeyLevels(closed, atrValues, intSwings, candidates, s.keyLevels, s.levels),
-    fib: buildFib(closed, ext.breaks, s.fibRatios, s.fibOte),
+    levels,
+    fib,
   };
 }
 

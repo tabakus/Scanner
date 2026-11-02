@@ -45,6 +45,8 @@ export interface Level {
   firstTime: number;
   lastTouchTime: number;
   compression: boolean;
+  /** Swing points of the squeeze (rising lows under resistance / falling highs over support). */
+  compressionPoints?: { time: number; price: number }[];
   breakout?: { time: number; dir: Dir; false: boolean };
   /** What makes this a key level, strongest first: 'PDH', 'PWL', 'PMH', 'Max', 'EQH', '×4', 'HTF ×3'… */
   tags: string[];
@@ -57,6 +59,10 @@ export interface FibGrid {
   /** Prices of the OTE zone bounds (0.62 and 0.79 retracement). */
   ote: [number, number];
   equilibrium: number;
+  /** Expected pullback zone for a breakout trade: 0.382–0.618 of the impulse. */
+  correction: { top: number; bottom: number };
+  /** Price of a key level broken by this impulse that lies in the pullback range: the retest target. */
+  retest?: number;
 }
 
 export interface Markup {
