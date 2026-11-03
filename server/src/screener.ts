@@ -12,7 +12,8 @@ const DEFAULT_MIN_QUOTE_VOLUME = 100_000_000;
 const HISTORY: [Timeframe, number][] = [['1m', 1440], ['15m', 300], ['1h', 300], ['1d', 40]];
 /** Timeframes kept up to date from the live 1m stream. */
 const LIVE_HIGHER: Timeframe[] = ['15m', '1h'];
-const OI_SAMPLES = 70;
+/** OI samples older than this are dropped (enough for the 1 h change). */
+const OI_KEEP_MS = 65 * MIN;
 /** Recompute a little after each minute closes, so the closed 1m bar is in. */
 const RECOMPUTE_DELAY = 2000;
 
@@ -36,7 +37,8 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
   private funding = new Map<string, number>();
   private queue: string[] = [];
   private backfilling = false;
-  private oiCursor = 0;
+  private readonly oiPolled = new Map<string, number>();
+  private oiBusy = false;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private lastRows: ScreenerRow[] = [];
   private stopped = false;
@@ -92,6 +94,7 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
         this.universe.delete(s);
         this.ready.delete(s);
         this.oi.delete(s);
+        this.oiPolled.delete(s);
       }
       this.queue = this.queue.filter((s) => next.has(s));
     }
@@ -141,22 +144,31 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
     }
   }
 
-  /** Open interest of ~1/60 of the coins per second, so each coin is sampled once a minute. */
+  /** Each coin's open interest once a minute, spread over the minute (at most ceil(n / 60) requests a second). */
   private async pollOi(): Promise<void> {
-    const symbols = [...this.universe];
-    if (!symbols.length) return;
-    const perTick = Math.ceil(symbols.length / 60);
-    for (let k = 0; k < perTick; k++) {
-      const symbol = symbols[this.oiCursor++ % symbols.length];
-      try {
-        const value = await this.deps.rest.fetchOpenInterest(symbol);
-        const samples = this.oi.get(symbol) ?? [];
-        samples.push({ time: Date.now(), value });
-        if (samples.length > OI_SAMPLES) samples.splice(0, samples.length - OI_SAMPLES);
-        this.oi.set(symbol, samples);
-      } catch (err) {
-        this.emit('error', err);
+    if (this.oiBusy) return;
+    const now = Date.now();
+    const due = [...this.universe]
+      .filter((sym) => now - (this.oiPolled.get(sym) ?? 0) >= MIN)
+      .sort((x, y) => (this.oiPolled.get(x) ?? 0) - (this.oiPolled.get(y) ?? 0))
+      .slice(0, Math.ceil(this.universe.size / 60));
+    if (!due.length) return;
+    this.oiBusy = true;
+    try {
+      for (const symbol of due) {
+        this.oiPolled.set(symbol, now);
+        try {
+          const value = await this.deps.rest.fetchOpenInterest(symbol);
+          if (!this.universe.has(symbol)) continue;
+          const samples = (this.oi.get(symbol) ?? []).filter((x) => x.time >= Date.now() - OI_KEEP_MS);
+          samples.push({ time: Date.now(), value });
+          this.oi.set(symbol, samples);
+        } catch (err) {
+          this.emit('error', err);
+        }
       }
+    } finally {
+      this.oiBusy = false;
     }
   }
 

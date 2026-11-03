@@ -93,3 +93,15 @@ test('live 1m bars update the 15m candle of the screener store', async () => {
   expect(m15.at(-1)).toMatchObject({ time: now - (now % 900_000), high: 130, close: 120, closed: false });
   screener.stop();
 });
+
+test('samples each coin once a minute and keeps an hour of OI for the 1h change', async () => {
+  const { screener, rest, updates } = setup();
+  let oi = 1000;
+  rest.fetchOpenInterest.mockImplementation(async () => (oi += 10));
+  await screener.start();
+  await vi.advanceTimersByTimeAsync(61 * 60_000 + 5_000);
+  expect(rest.fetchOpenInterest.mock.calls.length).toBeGreaterThanOrEqual(60);
+  expect(rest.fetchOpenInterest.mock.calls.length).toBeLessThanOrEqual(64);
+  expect(updates.at(-1)![0].oiChg1h).not.toBeNull();
+  screener.stop();
+});
