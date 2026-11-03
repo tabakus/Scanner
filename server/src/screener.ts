@@ -16,6 +16,8 @@ const LIVE_HIGHER: Timeframe[] = ['15m', '1h'];
 const OI_KEEP_MS = 65 * MIN;
 /** Recompute a little after each minute closes, so the closed 1m bar is in. */
 const RECOMPUTE_DELAY = 2000;
+/** Retry delay when the first coin selection fails. */
+const RETRY_MS = 10_000;
 
 export interface ScreenerDeps {
   rest: Pick<BinanceRest, 'fetchSymbols' | 'fetchTickers24h' | 'fetchKlines' | 'fetchOpenInterest' | 'fetchFunding'>;
@@ -32,6 +34,7 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
   private readonly store: CandleStore;
   private readonly minQuoteVolume: number;
   private readonly universe = new Set<string>();
+  private tradableSymbols = new Set<string>();
   private readonly ready = new Set<string>();
   private readonly oi = new Map<string, { time: number; value: number }[]>();
   private funding = new Map<string, number>();
@@ -54,6 +57,11 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
     });
   }
 
+  /** USDT perpetuals currently trading, from the latest exchange info (refreshed hourly). */
+  get tradable(): ReadonlySet<string> {
+    return this.tradableSymbols;
+  }
+
   get rows(): ScreenerRow[] {
     return this.lastRows;
   }
@@ -64,7 +72,7 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
 
   async start(): Promise<void> {
     this.stopped = false;
-    await this.refreshUniverse();
+    await this.refreshWithRetry();
     void this.pollFunding();
     const sinceMinute = Date.now() % MIN;
     const first = setTimeout(() => {
@@ -85,10 +93,21 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
     this.timers = [];
   }
 
+  /** First selection: on failure (network, 429) retry every RETRY_MS until it works. */
+  private async refreshWithRetry(): Promise<void> {
+    try {
+      await this.refreshUniverse();
+    } catch (err) {
+      this.emit('error', err);
+      if (!this.stopped) this.timers.push(setTimeout(() => void this.refreshWithRetry(), RETRY_MS));
+    }
+  }
+
   /** Re-selects coins by 24h quote volume; subscribes and backfills newcomers, drops the rest. */
   private async refreshUniverse(): Promise<void> {
     const [symbols, tickers] = await Promise.all([this.deps.rest.fetchSymbols(), this.deps.rest.fetchTickers24h()]);
     const tradable = new Set(symbols);
+    this.tradableSymbols = tradable;
     const next = new Set(tickers.filter((t) => tradable.has(t.symbol) && t.quoteVolume >= this.minQuoteVolume).map((t) => t.symbol));
     const added = [...next].filter((s) => !this.universe.has(s));
     const removed = [...this.universe].filter((s) => !next.has(s));

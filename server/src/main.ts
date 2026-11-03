@@ -34,7 +34,8 @@ const status = new StatusTracker(stream, rest);
 
 const symbols = new Set(await rest.fetchSymbols());
 const screener = new Screener({ rest, stream });
-const app = buildApi({ feed, status, symbols: () => symbols, screener }, { logger });
+// The screener refreshes exchange info hourly, so new listings become openable without a restart.
+const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener }, { logger });
 
 feed.on('error', (err) => app.log.error({ err }, 'chart feed error'));
 screener.on('error', (err) => app.log.warn({ err }, 'screener error'));

@@ -20,7 +20,7 @@ const SCREENER_THROTTLE_MS = 2000;
 export interface ApiDeps {
   feed: ChartFeed;
   status: Pick<StatusTracker, 'current' | 'on' | 'off'>;
-  symbols: () => Set<string>;
+  symbols: () => ReadonlySet<string>;
   screener?: ScreenerSource;
   /** Minimum gap between screener messages to one browser (default 2 s). */
   screenerThrottleMs?: number;

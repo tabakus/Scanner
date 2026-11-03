@@ -135,3 +135,23 @@ test('a gap in live 1m bars marks the coin loading and refetches it', async () =
   expect(screener.rows[0].status).toBe('ready');
   screener.stop();
 });
+
+test('start retries the coin selection when the first request fails', async () => {
+  const { screener, rest } = setup();
+  rest.fetchTickers24h.mockRejectedValueOnce(new Error('network'));
+  await expect(screener.start()).resolves.toBeUndefined();
+  expect(screener.rows).toEqual([]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(screener.rows.map((r) => r.symbol)).toEqual(['BTCUSDT']);
+  screener.stop();
+});
+
+test('exposes the tradable symbols of the latest exchange info', async () => {
+  const { screener, rest } = setup();
+  await screener.start();
+  expect(screener.tradable.has('BTCUSDT')).toBe(true);
+  rest.fetchSymbols.mockResolvedValue(['BTCUSDT', 'LOWUSDT', 'NEWUSDT']);
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  expect(screener.tradable.has('NEWUSDT')).toBe(true);
+  screener.stop();
+});
