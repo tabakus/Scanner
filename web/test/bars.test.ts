@@ -1,5 +1,5 @@
 import type { Candle } from '@sm/shared';
-import { mergeBar, pricePrecision, toChartTime } from '../src/chart/bars.ts';
+import { logicalToX, mergeBar, pricePrecision, toChartTime } from '../src/chart/bars.ts';
 
 const bar = (time: number, close = 1): Candle => ({
   time, open: 1, high: 1, low: 1, close, volume: 1, closed: false,
@@ -29,4 +29,13 @@ test('pricePrecision follows the decimals the prices actually use', () => {
   expect(pricePrecision([c(0.003712), c(0.0037)])).toBe(6);
   expect(pricePrecision([c(0.00000123)])).toBe(8);
   expect(pricePrecision([])).toBe(2);
+});
+
+test('logicalToX interpolates between whole bars (the chart maps fractional future positions to 0)', () => {
+  // Mimics lightweight-charts: whole logicals map linearly, fractional ones past the data come back as 0.
+  const chart = (l: number) => (Number.isInteger(l) ? 10 + l * 6 : 0);
+  expect(logicalToX(116.8, chart)).toBeCloseTo(10 + 116.8 * 6, 10);
+  expect(logicalToX(-2.5, chart)).toBeCloseTo(10 - 2.5 * 6, 10);
+  expect(logicalToX(40, chart)).toBe(250);
+  expect(logicalToX(3.5, () => null)).toBeNull();
 });

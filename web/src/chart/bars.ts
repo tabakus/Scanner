@@ -34,3 +34,16 @@ export function pricePrecision(candles: readonly Candle[]): number {
   }
   return Math.min(max, 8);
 }
+
+/**
+ * x of a fractional bar position. lightweight-charts maps fractional logicals past the last bar to 0,
+ * so convert the two neighbouring whole positions and interpolate between them.
+ */
+export function logicalToX(logical: number, toX: (whole: number) => number | null): number | null {
+  const lo = Math.floor(logical);
+  const a = toX(lo);
+  if (a === null) return null;
+  if (logical === lo) return a;
+  const b = toX(lo + 1);
+  return b === null ? null : a + (b - a) * (logical - lo);
+}

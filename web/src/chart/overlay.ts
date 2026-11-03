@@ -10,7 +10,7 @@ import {
   type SeriesAttachedParameter,
   type Time,
 } from 'lightweight-charts';
-import { toChartTime } from './bars.ts';
+import { logicalToX, toChartTime } from './bars.ts';
 import type { Drawable } from './drawables.ts';
 
 type Shape = Exclude<Drawable, { kind: 'marker' }>;
@@ -97,7 +97,8 @@ class ShapesPrimitive implements ISeriesPrimitive<Time> {
     const logical = lo < ts.length
       ? lo - (ts[lo] - time) / this.tfMs
       : ts.length - 1 + (time - ts[ts.length - 1]) / this.tfMs;
-    return this.chart.timeScale().logicalToCoordinate(logical as Logical);
+    const scale = this.chart.timeScale();
+    return logicalToX(logical, (whole) => scale.logicalToCoordinate(whole as Logical));
   }
 
   private draw(target: CanvasRenderingTarget2D): void {
