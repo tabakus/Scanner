@@ -7,7 +7,7 @@ import {
   type ISeriesApi,
 } from 'lightweight-charts';
 import type { Candle, Markup } from '@sm/shared';
-import { toChartTime } from './bars.ts';
+import { pricePrecision, toChartTime } from './bars.ts';
 import { hitTest, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
 import { Overlay } from './overlay.ts';
 
@@ -57,6 +57,9 @@ export class ChartView {
     this.times = candles.map((c) => c.time);
     this.tfMs = candles.length > 1 ? candles[1].time - candles[0].time : 60_000;
     this.overlay.setTimes(this.times, this.tfMs);
+    // Cheap coins (0.0037) need more than the default 2 decimals, or every scale label reads 0.00.
+    const precision = pricePrecision(candles);
+    this.candles.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } });
     this.candles.setData(candles.map(toCandle));
     this.volume.setData(candles.map(toVolume));
     this.chart.timeScale().scrollToRealTime();
