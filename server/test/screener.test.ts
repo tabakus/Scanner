@@ -105,3 +105,33 @@ test('samples each coin once a minute and keeps an hour of OI for the 1h change'
   expect(updates.at(-1)![0].oiChg1h).not.toBeNull();
   screener.stop();
 });
+
+test('refetches history after a stream reconnect', async () => {
+  const { screener, stream, rest } = setup();
+  await screener.start();
+  await vi.advanceTimersByTimeAsync(5_000);
+  rest.fetchKlines.mockClear();
+  stream.emit('reconnected');
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(rest.fetchKlines.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+    ['BTCUSDT', '1m'], ['BTCUSDT', '15m'], ['BTCUSDT', '1h'], ['BTCUSDT', '1d'],
+  ]);
+  screener.stop();
+});
+
+test('a gap in live 1m bars marks the coin loading and refetches it', async () => {
+  const { screener, stream, rest } = setup();
+  let release!: () => void;
+  await screener.start();
+  await vi.advanceTimersByTimeAsync(5_000);
+  const real = rest.fetchKlines.getMockImplementation()!;
+  rest.fetchKlines.mockImplementationOnce((...args) => new Promise((r) => (release = () => r(real(...args)))));
+  const last = screener.candles('BTCUSDT', '1m').at(-1)!;
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: { ...last, time: last.time + 10 * 60_000, closed: false } });
+  await vi.advanceTimersByTimeAsync(62_000);
+  expect(screener.rows[0]).toMatchObject({ symbol: 'BTCUSDT', status: 'loading' });
+  release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(screener.rows[0].status).toBe('ready');
+  screener.stop();
+});

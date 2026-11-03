@@ -48,6 +48,10 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
     this.store = deps.store ?? new CandleStore();
     this.minQuoteVolume = deps.minQuoteVolume ?? DEFAULT_MIN_QUOTE_VOLUME;
     deps.stream.on('kline', (e: KlineEvent) => this.onKline(e));
+    // Bars may have been missed while disconnected: refetch every coin.
+    deps.stream.on('reconnected', () => {
+      for (const s of this.universe) this.requeue(s);
+    });
   }
 
   get rows(): ScreenerRow[] {
@@ -135,7 +139,8 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
 
   private onKline(e: KlineEvent): void {
     if (e.tf !== '1m' || !this.universe.has(e.symbol)) return;
-    this.store.upsert(e.symbol, '1m', e.candle);
+    const { gap } = this.store.upsert(e.symbol, '1m', e.candle);
+    if (gap && this.ready.has(e.symbol)) this.requeue(e.symbol);
     const m1 = this.store.get(e.symbol, '1m');
     for (const tf of LIVE_HIGHER) {
       const start = Math.floor(e.candle.time / tfToMs(tf)) * tfToMs(tf);
@@ -170,6 +175,14 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
     } finally {
       this.oiBusy = false;
     }
+  }
+
+  /** Shows the coin as loading and fetches its history again (after a gap or a reconnect). */
+  private requeue(symbol: string): void {
+    if (!this.universe.has(symbol)) return;
+    this.ready.delete(symbol);
+    if (!this.queue.includes(symbol)) this.queue.push(symbol);
+    void this.runBackfill();
   }
 
   private async pollFunding(): Promise<void> {
