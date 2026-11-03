@@ -8,10 +8,10 @@ import { CandleStore } from './store/candleStore.ts';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DEFAULT_MIN_QUOTE_VOLUME = 100_000_000;
-/** History per coin: 1m for RVOL/ATR, 15m and 1h for levels and setups, 1d for previous day/week extremes. */
-const HISTORY: [Timeframe, number][] = [['1m', 1440], ['15m', 300], ['1h', 300], ['1d', 40]];
+/** History per coin: 1m for RVOL/ATR, 5m for squeezes, 15m and 1h for levels and setups, 1d for previous day/week extremes. */
+const HISTORY: [Timeframe, number][] = [['1m', 1440], ['5m', 300], ['15m', 300], ['1h', 300], ['1d', 40]];
 /** Timeframes kept up to date from the live 1m stream. */
-const LIVE_HIGHER: Timeframe[] = ['15m', '1h'];
+const LIVE_HIGHER: Timeframe[] = ['5m', '15m', '1h'];
 /** OI samples older than this are dropped (enough for the 1 h change). */
 const OI_KEEP_MS = 65 * MIN;
 /** Recompute a little after each minute closes, so the closed 1m bar is in. */
@@ -218,6 +218,7 @@ export class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [un
         ? computeMetrics({
             symbol,
             m1: this.store.get(symbol, '1m'),
+            m5: this.store.get(symbol, '5m'),
             m15: this.store.get(symbol, '15m'),
             h1: this.store.get(symbol, '1h'),
             daily: this.store.get(symbol, '1d'),

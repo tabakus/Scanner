@@ -40,6 +40,8 @@ export interface MetricsInput {
   symbol: string;
   m1: readonly Candle[];
   m15: readonly Candle[];
+  /** 5m candles: only squeezes are taken from this timeframe. */
+  m5?: readonly Candle[];
   h1?: readonly Candle[];
   /** Open interest samples, oldest first. */
   oi: readonly { time: number; value: number }[];
@@ -76,7 +78,9 @@ export function computeMetrics(input: MetricsInput): ScreenerRow {
     : null;
 
   const h1 = (input.h1 ?? []).filter((c) => c.closed);
+  const m5c = (input.m5 ?? []).filter((c) => c.closed);
   const setups = [
+    ...(m5c.length >= MIN_BARS ? detectSetups(m5c, analyze(m5c, '5m', undefined, ctx), '5m', ['squeeze']) : []),
     ...detectSetups(m15, markup15, '15m'),
     ...(h1.length >= MIN_BARS ? detectSetups(h1, analyze(h1, '1h', undefined, ctx), '1h') : []),
   ];
@@ -108,7 +112,12 @@ function oiChange(samples: readonly { time: number; value: number }[], ago: numb
  * Setups on one timeframe: squeezes into breakout levels, fresh volume breakouts of tested levels
  * (within the last 3 closed candles, not false), and the live structure-break signal — at most one per kind and direction.
  */
-export function detectSetups(candles: readonly Candle[], markup: Markup, tf: Timeframe): Setup[] {
+export function detectSetups(
+  candles: readonly Candle[],
+  markup: Markup,
+  tf: Timeframe,
+  kinds: readonly Setup['kind'][] = ['squeeze', 'breakout', 'break'],
+): Setup[] {
   const out: Setup[] = [];
   for (const l of markup.levels) {
     if (l.compression) out.push({ kind: 'squeeze', tf, dir: l.side === 'resistance' ? 'bull' : 'bear', price: l.price, time: l.lastTouchTime });
@@ -131,7 +140,7 @@ export function detectSetups(candles: readonly Candle[], markup: Markup, tf: Tim
     const k = x.kind + x.dir;
     if (!latest.has(k) || latest.get(k)!.time < x.time) latest.set(k, x);
   }
-  return out.filter((x) => latest.get(x.kind + x.dir) === x);
+  return out.filter((x) => latest.get(x.kind + x.dir) === x && kinds.includes(x.kind));
 }
 
 /** Rank of each value among the others: (smaller + 0.5 × equal others) / (n − 1); null → 0, a lone value → 1. */

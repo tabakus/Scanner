@@ -46,7 +46,7 @@ test('subscribes to 1m klines and backfills history', async () => {
   await screener.start();
   expect(stream.subscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
   await vi.waitFor(() => expect(rest.fetchKlines).toHaveBeenCalledWith('BTCUSDT', '1m', { limit: 1440 }));
-  await vi.waitFor(() => expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['1m', '15m', '1h', '1d']));
+  await vi.waitFor(() => expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['1m', '5m', '15m', '1h', '1d']));
   screener.stop();
 });
 
@@ -83,6 +83,16 @@ test('drops symbols that leave the universe', async () => {
   screener.stop();
 });
 
+test('live 1m bars update the 5m candle too', async () => {
+  const { screener, stream } = setup();
+  await screener.start();
+  await vi.advanceTimersByTimeAsync(5_000);
+  const now = Date.now();
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: { time: now, open: 100, high: 130, low: 99, close: 120, volume: 5, closed: false } });
+  expect(screener.candles('BTCUSDT', '5m').at(-1)).toMatchObject({ time: now - (now % 300_000), high: 130 });
+  screener.stop();
+});
+
 test('live 1m bars update the 15m candle of the screener store', async () => {
   const { screener, stream } = setup();
   await screener.start();
@@ -114,7 +124,7 @@ test('refetches history after a stream reconnect', async () => {
   stream.emit('reconnected');
   await vi.advanceTimersByTimeAsync(1_000);
   expect(rest.fetchKlines.mock.calls.map((c) => [c[0], c[1]])).toEqual([
-    ['BTCUSDT', '1m'], ['BTCUSDT', '15m'], ['BTCUSDT', '1h'], ['BTCUSDT', '1d'],
+    ['BTCUSDT', '1m'], ['BTCUSDT', '5m'], ['BTCUSDT', '15m'], ['BTCUSDT', '1h'], ['BTCUSDT', '1d'],
   ]);
   screener.stop();
 });

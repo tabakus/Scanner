@@ -138,3 +138,19 @@ test('detectSetups flags a fresh volume breakout of a tested level', () => {
   const setups = detectSetups(candles, markup({}), '15m');
   expect(setups).toEqual([expect.objectContaining({ kind: 'breakout', dir: 'bull', tf: '15m' })]);
 });
+
+test('detectSetups can be limited to some kinds (squeezes only on 5m)', () => {
+  const m = markup({
+    levels: [{ price: 10, side: 'resistance', touches: 3, strength: 8, firstTime: 0, lastTouchTime: 5, compression: true, tags: [] }],
+    signal: {
+      dir: 'bear', grade: 'A', status: 'waiting', breakTime: 9, breakPrice: 8, sweep: { time: 7, price: 11 },
+      entry: { kind: 'FVG', top: 9, bottom: 8.5, startTime: 8 }, stop: 11.2, tp1: 4, tp2: 3, rr1: 2, rr2: 3, reasons: [],
+    },
+  });
+  expect(detectSetups([], m, '5m', ['squeeze'])).toEqual([{ kind: 'squeeze', tf: '5m', dir: 'bull', price: 10, time: 5 }]);
+});
+
+test('computeMetrics analyses 5m candles for squeezes when given', () => {
+  const r = computeMetrics({ symbol: 'X', m1: minutes(1440), m15: M15, m5: real('ETHUSDT-5m.json'), oi: [], funding: null });
+  expect(r.setups.filter((s) => s.tf === '5m').every((s) => s.kind === 'squeeze')).toBe(true);
+});
