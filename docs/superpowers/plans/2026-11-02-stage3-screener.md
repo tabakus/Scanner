@@ -12,6 +12,17 @@
 
 **Отличие от спеки (решение по ходу проекта):** компонент «Цена у уровня» считается по **уровням пробоя** из `analyze()` на 15m (то, что сейчас рисуется на графике), а бонус +15 даётся за **поджатие-треугольник** к уровню. Вотчлист хранится в `localStorage` браузера (файл настроек появится в этапе 4).
 
+## Сигналы сетапов в списке (требование пользователя от 2026-11-03)
+
+В строке монеты должен «загораться» сигнал, когда на ней есть потенциальная ситуация для сделки, чтобы не просматривать графики вручную:
+
+- **Поджатие** к горизонтальному уровню (намечается пробой) — значок  /  (к сопротивлению / к поддержке).
+- **Пробой уровня** только что произошёл (закрытие за уровнем пробоя с объёмом ≥ 2 RVOL, не дальше 3 свечей назад) — значок  / .
+- **Слом структуры** — активный сигнал из `analyze().signal`, значок  /  (направление и класс).
+- Сетапы считаются на **15m и 1h** (у каждого значка подпись таймфрейма, например ). Для 1h при старте дополнительно докачиваются 300 свечей 1h, дальше они собираются из 15m.
+- Строки с сетапами поднимаются вверх внутри вкладки; новая вкладка **«Сетапы»** показывает только монеты, где есть хотя бы один значок.
+- Новый сетап кратко подсвечивает строку (2–3 с). Звук и уведомления — этап 4 (алерты по тем же событиям).
+
 ## Global Constraints
 
 - Только публичные эндпоинты Binance USDT-M: `GET /fapi/v1/ticker/24hr` (вес 40, все монеты), `GET /fapi/v1/openInterest?symbol=` (вес 1), `GET /fapi/v1/premiumIndex` (вес 10, все монеты), `klines`.
@@ -75,7 +86,9 @@
 **Interfaces:**
 - Produces (`@sm/shared`):
   - `interface ScreenerLevel { price: number; side: 'resistance' | 'support'; distAtr: number; squeeze: boolean; tags: string[] }`
-  - `interface ScreenerRow { symbol: string; status: 'loading' | 'ready'; score: number | null; inPlay: boolean; price: number; rvol15: number | null; chg1h: number | null; atrPct5m: number | null; oiChg15: number | null; oiChg1h: number | null; funding: number | null; level: ScreenerLevel | null }`
+  - `interface ScreenerRow { symbol: string; status: 'loading' | 'ready'; score: number | null; inPlay: boolean; price: number; rvol15: number | null; chg1h: number | null; atrPct5m: number | null; oiChg15: number | null; oiChg1h: number | null; funding: number | null; level: ScreenerLevel | null; setups: Setup[] }`
+  - `interface Setup { kind: 'squeeze' | 'breakout' | 'break'; tf: '15m' | '1h'; dir: 'bull' | 'bear'; grade?: 'A' | 'B'; price: number; time: number }` — `price`: уровень (поджатие, пробой) или цена слома; `time`: время события.
+  - `function detectSetups(markup: Markup, tf: '15m' | '1h', candles: readonly Candle[]): Setup[]` — из уровней с `compression`, из уровней с `breakout` (не ложный, не старше 3 свечей), из `markup.signal`.
 - Produces (`@sm/core`):
   - `function aggregate(candles: readonly Candle[], tfMs: number): Candle[]` — группировка по `floor(time / tfMs) * tfMs`; бакет `closed`, только если закрыта его последняя минутка и она последняя в бакете.
   - `interface MetricsInput { symbol: string; m1: readonly Candle[]; m15: readonly Candle[]; oi: readonly { time: number; value: number }[]; funding: number | null; daily?: readonly Candle[] }`
@@ -103,6 +116,7 @@
 
 **Interfaces:**
 - Consumes: Task 1–3; `CandleStore`, `klineStream`.
+- Produces (дополнение к сигналам сетапов): на каждом пересчёте `analyze()` для 15m и 1h каждой готовой монеты → `row.setups = [...detectSetups(m15), ...detectSetups(m1h)]`; тест `flags squeeze, breakout and structure-break setups`.
 - Produces:
   - `class Screener extends EventEmitter<{ update: [ScreenerRow[]]; error: [unknown] }>`
   - `constructor(deps: { rest: Pick<BinanceRest, 'fetchSymbols' | 'fetchTickers24h' | 'fetchKlines' | 'fetchOpenInterest' | 'fetchFunding'>; stream: Pick<BinanceStream, 'subscribe' | 'unsubscribe' | 'on'>; store?: CandleStore; minQuoteVolume?: number; now?: () => number })`
@@ -146,7 +160,7 @@
 **Interfaces:**
 - Consumes: `GET /api/screener`, `ServerMsg.screener`, `ScreenerRow`.
 - Produces:
-  - `type ScreenerTab = 'inPlay' | 'watchlist' | 'all'`; `type SortKey = 'score' | 'rvol15' | 'chg1h' | 'oiChg1h' | 'symbol'`
+  - `type ScreenerTab = 'inPlay' | 'setups' | 'watchlist' | 'all'` — вкладка `setups` показывает строки с непустым `setups`; во всех вкладках строки с сетапами выше остальных. Значки сетапов в колонке «Сетап» (`△15m`, `⇑1h`, `▲A 15m`), подсветка строки 2.5 с при появлении нового сетапа. Тесты: `setups tab shows rows with setups`, `rows with setups come first`.; `type SortKey = 'score' | 'rvol15' | 'chg1h' | 'oiChg1h' | 'symbol'`
   - `function visibleRows(rows: ScreenerRow[], tab: ScreenerTab, watchlist: ReadonlySet<string>, sort: { key: SortKey; desc: boolean }): ScreenerRow[]` — фильтр вкладки, сортировка; `null` и `loading` всегда внизу.
   - `class ScreenerPanel { constructor(el: HTMLElement, handlers: { onOpen(symbol: string): void }); setRows(rows: ScreenerRow[]): void; setActive(symbol: string): void }` — вкладки «В игре (N) / Вотчлист / Все», таблица: ★, монета, балл (цвет: ≥70 зелёный), RVOL, Δ1ч, ΔOI 1ч, значок поджатия ▲/▼ у монет с поджатием, «загрузка…» для `loading`; клик по заголовку — сортировка; клик по строке — `onOpen`; ★ — вотчлист в `localStorage` (`sm.watchlist`, try/catch).
   - Разметка: `#app` → шапка сверху, ниже `#body` = `#screener` (280 px, своя прокрутка) + `#chart`. На ширине < 700 px панель скрывается кнопкой «☰» в шапке.
