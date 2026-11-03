@@ -47,7 +47,8 @@ interface StreamEvents {
 export class BinanceStream extends EventEmitter<StreamEvents> {
   private readonly url: string;
   private readonly createSocket: (url: string) => WebSocketLike;
-  private readonly streams = new Set<string>();
+  /** Stream name → number of subscribers; SUBSCRIBE/UNSUBSCRIBE go out only on 0 ↔ 1. */
+  private readonly streams = new Map<string, number>();
   private pendingSub: string[] = [];
   private pendingUnsub: string[] = [];
   private socket: WebSocketLike | null = null;
@@ -83,8 +84,9 @@ export class BinanceStream extends EventEmitter<StreamEvents> {
 
   subscribe(streams: string[]): void {
     for (const s of streams) {
-      if (this.streams.has(s)) continue;
-      this.streams.add(s);
+      const n = this.streams.get(s) ?? 0;
+      this.streams.set(s, n + 1);
+      if (n > 0) continue;
       this.pendingUnsub = this.pendingUnsub.filter((x) => x !== s);
       this.pendingSub.push(s);
     }
@@ -93,7 +95,13 @@ export class BinanceStream extends EventEmitter<StreamEvents> {
 
   unsubscribe(streams: string[]): void {
     for (const s of streams) {
-      if (!this.streams.delete(s)) continue;
+      const n = this.streams.get(s) ?? 0;
+      if (n === 0) continue;
+      if (n > 1) {
+        this.streams.set(s, n - 1);
+        continue;
+      }
+      this.streams.delete(s);
       this.pendingSub = this.pendingSub.filter((x) => x !== s);
       this.pendingUnsub.push(s);
     }
@@ -117,7 +125,7 @@ export class BinanceStream extends EventEmitter<StreamEvents> {
     this.failures = 0;
     this.pendingSub = [];
     this.pendingUnsub = [];
-    this.pendingSub.push(...this.streams);
+    this.pendingSub.push(...this.streams.keys());
     this.flush();
     this.plannedTimer = setTimeout(() => {
       this.plannedClose = true;

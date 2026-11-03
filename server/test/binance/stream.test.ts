@@ -92,6 +92,22 @@ test('unsubscribe sends UNSUBSCRIBE', async () => {
   expect(sockets[0].sent[1]).toEqual({ method: 'UNSUBSCRIBE', params: ['a@kline_1m'], id: expect.any(Number) });
 });
 
+test('shared stream stays subscribed until last unsubscribe', async () => {
+  const { stream, sockets } = setup();
+  stream.start();
+  sockets[0].emit('open');
+  stream.subscribe(['a@kline_1m']);
+  stream.subscribe(['a@kline_1m']);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(sockets[0].sent).toEqual([{ method: 'SUBSCRIBE', params: ['a@kline_1m'], id: expect.any(Number) }]);
+  stream.unsubscribe(['a@kline_1m']);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(sockets[0].sent).toHaveLength(1);
+  stream.unsubscribe(['a@kline_1m']);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(sockets[0].sent[1]).toEqual({ method: 'UNSUBSCRIBE', params: ['a@kline_1m'], id: expect.any(Number) });
+});
+
 test('reconnects with backoff', async () => {
   const { stream, sockets } = setup();
   stream.start();
