@@ -1,4 +1,5 @@
 import type { Markup } from './markup.ts';
+import type { ScreenerRow } from './screener.ts';
 import type { Timeframe } from './timeframe.ts';
 
 /** One candle. `time` is the open time in ms (UTC). */
@@ -20,7 +21,9 @@ export type ServerMsg =
   | { type: 'status'; status: ConnStatus }
   | { type: 'markup'; symbol: string; tf: Timeframe; markup: Markup; htfMarkup?: Markup }
   /** Server repaired the chart's history (backfill); the client should refetch it. */
-  | { type: 'reset'; symbol: string; tf: Timeframe };
+  | { type: 'reset'; symbol: string; tf: Timeframe }
+  /** The coin list, sent on connect and at most every 2 s after. */
+  | { type: 'screener'; rows: ScreenerRow[] };
 
 /** Browser → server. */
 export type ClientMsg =

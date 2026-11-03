@@ -1,5 +1,5 @@
 ﻿import { EventEmitter } from 'node:events';
-import { isHigherTf, type Candle, type ConnStatus, type ServerMsg } from '@sm/shared';
+import { isHigherTf, type Candle, type ConnStatus, type ScreenerRow, type ServerMsg } from '@sm/shared';
 import { buildApi } from '../src/api.ts';
 import { ChartFeed } from '../src/chartFeed.ts';
 import { CandleStore } from '../src/store/candleStore.ts';
@@ -225,3 +225,57 @@ test('fetchSymbols filters perpetual USDT trading symbols', async () => {
 });
 
 
+
+class FakeScreener extends EventEmitter {
+  rows: ScreenerRow[] = [screenerRow('BTCUSDT')];
+}
+function screenerRow(symbol: string): ScreenerRow {
+  return {
+    symbol, status: 'ready', score: 80, inPlay: true, price: 1, rvol15: 2, chg1h: 0.01, atrPct5m: 0.5,
+    oiChg15: 0, oiChg1h: 0, funding: 0, level: null, setups: [],
+  };
+}
+function setupScreener() {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const screener = new FakeScreener();
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), screener, screenerThrottleMs: 300 });
+  return { app, screener };
+}
+
+test('returns screener rows', async () => {
+  const { app } = setupScreener();
+  const res = await app.inject({ url: '/api/screener' });
+  expect(res.json()).toEqual({ rows: [screenerRow('BTCUSDT')] });
+});
+
+test('sends screener rows on connect', async () => {
+  const { app } = setupScreener();
+  await app.ready();
+  const msgs: ServerMsg[] = [];
+  const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+  await vi.waitFor(() => expect(msgs.some((m) => m.type === 'screener')).toBe(true));
+  ws.terminate();
+  await app.close();
+});
+
+test('throttles screener broadcasts to one per 2 s', async () => {
+  // Same logic with a 300 ms window: the first update after connect waits for the window, then the latest rows go out.
+  const { app, screener } = setupScreener();
+  await app.ready();
+  const msgs: ServerMsg[] = [];
+  const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'screener')).toHaveLength(1));
+  for (let i = 0; i < 5; i++) screener.emit('update', [screenerRow('C' + i + 'USDT')]);
+  await new Promise((r) => setTimeout(r, 100));
+  expect(msgs.filter((m) => m.type === 'screener')).toHaveLength(1);
+  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'screener')).toHaveLength(2), { timeout: 1000 });
+  await new Promise((r) => setTimeout(r, 400));
+  const screens = msgs.filter((m) => m.type === 'screener') as { rows: ScreenerRow[] }[];
+  expect(screens).toHaveLength(2);
+  expect(screens[1].rows[0].symbol).toBe('C4USDT');
+  ws.terminate();
+  await app.close();
+});

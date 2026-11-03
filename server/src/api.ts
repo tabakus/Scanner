@@ -6,6 +6,7 @@ import {
   isTimeframe,
   type ClientMsg,
   type ConnStatus,
+  type ScreenerRow,
   type ServerMsg,
   type Timeframe,
 } from '@sm/shared';
@@ -13,10 +14,23 @@ import type { ChartFeed } from './chartFeed.ts';
 import type { KlineEvent } from './binance/stream.ts';
 import type { StatusTracker } from './status.ts';
 
+/** Screener rows go to each browser at most this often. */
+const SCREENER_THROTTLE_MS = 2000;
+
 export interface ApiDeps {
   feed: ChartFeed;
   status: Pick<StatusTracker, 'current' | 'on' | 'off'>;
   symbols: () => Set<string>;
+  screener?: ScreenerSource;
+  /** Minimum gap between screener messages to one browser (default 2 s). */
+  screenerThrottleMs?: number;
+}
+
+/** What the API needs from the screener. */
+export interface ScreenerSource {
+  readonly rows: ScreenerRow[];
+  on(event: 'update', cb: (rows: ScreenerRow[]) => void): unknown;
+  off(event: 'update', cb: (rows: ScreenerRow[]) => void): unknown;
 }
 
 interface ChartKey {
@@ -77,6 +91,8 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
     }
   });
 
+  app.get('/api/screener', async () => ({ rows: deps.screener?.rows ?? [] }));
+
   app.register(async (scope) => {
     scope.get('/ws', { websocket: true }, (socket) => {
       const send = (msg: ServerMsg) => socket.send(JSON.stringify(msg));
@@ -103,6 +119,29 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         current = null;
         if (k) void ready.then((loaded) => loaded && release(k));
       };
+
+      // Screener rows: first update right away, then at most one per SCREENER_THROTTLE_MS with the latest rows.
+      let lastScreener = 0;
+      let pendingRows: ScreenerRow[] | null = null;
+      let screenerTimer: ReturnType<typeof setTimeout> | null = null;
+      const sendScreener = (rows: ScreenerRow[]) => {
+        lastScreener = Date.now();
+        send({ type: 'screener', rows });
+      };
+      const onScreener = (rows: ScreenerRow[]) => {
+        const wait = lastScreener + (deps.screenerThrottleMs ?? SCREENER_THROTTLE_MS) - Date.now();
+        if (wait <= 0 && !screenerTimer) return sendScreener(rows);
+        pendingRows = rows;
+        screenerTimer ??= setTimeout(() => {
+          screenerTimer = null;
+          if (pendingRows) sendScreener(pendingRows);
+          pendingRows = null;
+        }, Math.max(wait, 0));
+      };
+      if (deps.screener) {
+        deps.screener.on('update', onScreener);
+        sendScreener(deps.screener.rows);
+      }
 
       feed.on('bar', onBar);
       feed.on('reset', onReset);
@@ -134,6 +173,8 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
 
       socket.on('close', () => {
         unsubscribe();
+        if (screenerTimer) clearTimeout(screenerTimer);
+        deps.screener?.off('update', onScreener);
         feed.off('bar', onBar);
         feed.off('reset', onReset);
         deps.status.off('change', onStatus);
