@@ -31,6 +31,8 @@ export class ChartFeed extends EventEmitter<FeedEvents> {
   private readonly refs = new Map<string, number>();
   private readonly loading = new Map<string, Promise<void>>();
   private readonly backfilling = new Set<string>();
+  /** Pairs whose kline stream this feed subscribed (a failed load never did, so it must not unsubscribe). */
+  private readonly subscribed = new Set<string>();
   /** Pairs whose last backfill failed: repair from this time, not before `retryAt`. */
   private readonly dirty = new Map<string, { from: number; retryAt: number }>();
   private readonly retryMs: number;
@@ -85,13 +87,17 @@ export class ChartFeed extends EventEmitter<FeedEvents> {
     this.refs.delete(k);
     this.loading.delete(k);
     this.dirty.delete(k);
-    this.deps.stream.unsubscribe([klineStream(symbol, tf)]);
+    if (this.subscribed.delete(k)) this.deps.stream.unsubscribe([klineStream(symbol, tf)]);
   }
 
   private async fetchHistory(symbol: string, tf: Timeframe): Promise<void> {
     const candles = await this.deps.rest.fetchKlines(symbol, tf, { limit: HISTORY_LIMIT });
     this.deps.store.setHistory(symbol, tf, candles);
-    this.deps.stream.subscribe([klineStream(symbol, tf)]);
+    const k = key(symbol, tf);
+    if (this.refs.has(k) && !this.subscribed.has(k)) {
+      this.subscribed.add(k);
+      this.deps.stream.subscribe([klineStream(symbol, tf)]);
+    }
   }
 
   private onKline(e: KlineEvent): void {

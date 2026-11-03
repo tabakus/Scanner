@@ -141,3 +141,13 @@ test('concurrent failed loads release every ref', async () => {
   feed.release('BTCUSDT', '1m');
   expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
 });
+
+test('a failed chart load does not unsubscribe a stream it never subscribed', async () => {
+  const { stream, rest, feed } = setup();
+  rest.fetchKlines.mockRejectedValueOnce(new Error('429'));
+  await expect(feed.load('BTCUSDT', '1m')).rejects.toThrow('429');
+  expect(stream.unsubscribe).not.toHaveBeenCalled();
+  await feed.load('BTCUSDT', '1m');
+  feed.release('BTCUSDT', '1m');
+  expect(stream.unsubscribe).toHaveBeenCalledTimes(1);
+});
