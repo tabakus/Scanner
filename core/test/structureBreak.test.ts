@@ -7,7 +7,7 @@ import { bars } from './helpers.ts';
 type Row = [number, number, number, number, number?];
 const OPTS: BreakSignalOpts = {
   swingN: 1, sweepLookback: 100, displacementBodyAtr: 1.2, volumeRatio: 1.5,
-  stopBufferAtr: 0.2, minRR: 2, maxAgeBars: 20,
+  stopBufferAtr: 0.2, minRR: 2, maxAgeBars: 20, entryMinFvgAtr: 0.1,
 };
 
 // Downtrend with lower highs (30, 26, 17.5) and lows (17, 16); i6 sweeps the 16 low and closes back above;
@@ -45,6 +45,11 @@ test('bullish break after a liquidity sweep and displacement', () => {
   expect(s.rr1).toBeCloseTo((26 - 17.85) / (17.85 - 14.6), 6);
   expect(s.rr2).toBeCloseTo((30 - 17.85) / (17.85 - 14.6), 6);
   expect(s.reasons).toEqual(expect.arrayContaining(['снятие ликвидности', 'импульс 2.4 ATR', 'FVG']));
+});
+
+test('a gap thinner than 0.1 ATR falls back to the order block for entry', () => {
+  const thin = BULL.map((r, i): Row => (i === 8 ? [18.7, 19, 17.45, 18.5] : r));
+  expect(run(thin)!.entry).toMatchObject({ kind: 'OB', top: 17.4, bottom: 14.8, startTime: 6 * 60_000 });
 });
 
 test('grade A when the higher timeframe trend agrees', () => {

@@ -62,7 +62,7 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   },
   breakSignal: {
     swingN: 3, sweepLookback: 100, displacementBodyAtr: 1.2, volumeRatio: 1.5,
-    stopBufferAtr: 0.2, minRR: 2, maxAgeBars: 20,
+    stopBufferAtr: 0.2, minRR: 2, maxAgeBars: 20, entryMinFvgAtr: 0.1,
   },
   squeezeSwingN: 2,
   fibCorrection: [0.382, 0.618],

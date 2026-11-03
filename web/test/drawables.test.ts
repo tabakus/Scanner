@@ -1,4 +1,4 @@
-import type { FibGrid, Level, LiquidityPool, Markup, Zone } from '@sm/shared';
+import type { BreakSignal, FibGrid, Level, LiquidityPool, Markup, Zone } from '@sm/shared';
 import { DEFAULT_LAYERS, LAYERS, hitTest, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
 
 const CTX = { price: 100, lastTime: 10_000, tfMs: 100 };
@@ -25,9 +25,35 @@ const of = <K extends Drawable['kind']>(d: Drawable[], kind: K) => d.filter((x):
 
 const FIB = new Set<LayerId>(['fib']);
 
-test('OB, FVG and Fibonacci are toggles; only Fibonacci is on by default', () => {
-  expect(LAYERS.map((l) => l.id)).toEqual(['fib', 'ob', 'fvg']);
-  expect([...DEFAULT_LAYERS]).toEqual(['fib']);
+test('Fibonacci, structure break, OB and FVG are toggles; Fibonacci and the break signal are on by default', () => {
+  expect(LAYERS.map((l) => l.id)).toEqual(['fib', 'signal', 'ob', 'fvg']);
+  expect([...DEFAULT_LAYERS]).toEqual(['fib', 'signal']);
+});
+
+const SIGNAL: BreakSignal = {
+  dir: 'bull', grade: 'A', status: 'waiting', breakTime: 7000, breakPrice: 17.5,
+  sweep: { time: 6000, price: 14.8 }, entry: { kind: 'FVG', top: 18.3, bottom: 17.4, startTime: 7000 },
+  stop: 14.6, tp1: 26, tp2: 30, rr1: 2.508, rr2: 3.738, reasons: ['снятие ликвидности', 'импульс 2.4 ATR', 'FVG'],
+};
+
+test('structure-break signal: badge, entry zone and short SL/TP lines at the right edge', () => {
+  const out = draw({ ...empty(), signal: SIGNAL }, new Set<LayerId>(['signal']));
+  expect(of(out, 'marker')).toEqual([expect.objectContaining({ time: 7000, position: 'below', text: '▲ Слом · A' })]);
+  const [zone] = of(out, 'rect');
+  expect(zone).toMatchObject({ t1: 7000, t2: null, top: 18.3, bottom: 17.4, label: 'вход FVG' });
+  expect(zone.tooltip).toContain('снятие ликвидности');
+  const lines = of(out, 'segment');
+  expect(lines.map((l) => l.label)).toEqual(['SL 14.6', 'TP1 26 · 1:2.5', 'TP2 30 · 1:3.7']);
+  expect(lines.every((l) => l.t1 === CTX.lastTime - 12 * CTX.tfMs && l.t2 === null)).toBe(true);
+});
+
+test('bearish signal badge points down above the candle', () => {
+  const out = draw({ ...empty(), signal: { ...SIGNAL, dir: 'bear', grade: 'B' } }, new Set<LayerId>(['signal']));
+  expect(of(out, 'marker')[0]).toMatchObject({ position: 'above', text: '▼ Слом · B' });
+});
+
+test('structure-break signal hidden when its toggle is off', () => {
+  expect(draw({ ...empty(), signal: SIGNAL }, NONE)).toEqual([]);
 });
 
 test('Fibonacci is hidden when its toggle is off', () => {

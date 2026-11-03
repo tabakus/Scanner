@@ -18,6 +18,8 @@ export interface BreakSignalOpts {
   minRR: number;
   /** A signal lives this many bars after the break. */
   maxAgeBars: number;
+  /** An FVG thinner than this × ATR is not an entry zone (the order block is used instead). */
+  entryMinFvgAtr: number;
 }
 
 export interface BreakSignalContext {
@@ -87,7 +89,8 @@ export function findBreakSignal(
   for (let i = o + 2; i <= Math.min(b.breakIndex + 1, last) && !entry; i++) {
     const a = candles[i - 2];
     const c = candles[i];
-    if (bull ? c.low > a.high : c.high < a.low) {
+    const gap = bull ? c.low - a.high : a.low - c.high;
+    if (gap >= opts.entryMinFvgAtr * atrNow) {
       entry = { kind: 'FVG', top: bull ? c.low : a.low, bottom: bull ? a.high : c.high, startTime: candles[i - 1].time };
     }
   }

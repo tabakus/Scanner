@@ -1,15 +1,16 @@
 import type { Level, Markup, Zone } from '@sm/shared';
 
-export type LayerId = 'fib' | 'ob' | 'fvg';
+export type LayerId = 'fib' | 'signal' | 'ob' | 'fvg';
 
 /** The optional layers; breakout levels, squeezes, liquidity and reversal zones are always on. */
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'fib', label: 'Фибо' },
+  { id: 'signal', label: 'Слом' },
   { id: 'ob', label: 'OB' },
   { id: 'fvg', label: 'FVG' },
 ];
 
-export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(['fib']);
+export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(['fib', 'signal']);
 
 export interface Point {
   time: number;
@@ -66,6 +67,8 @@ const LIQ_PER_SIDE = 2;
 /** The correction arrow ends this many bars past the last candle. */
 const ARROW_BARS = 5;
 const FIB_SHOWN = [0, 0.382, 0.5, 0.618, 1];
+/** Signal SL/TP lines start this many bars back from the last candle. */
+const SIGNAL_LINE_BARS = 12;
 
 /**
  * Chart drawables for a breakout trader: levels with their squeeze wedges, resting liquidity, the last
@@ -127,6 +130,8 @@ export function markupToDrawables(
     });
   }
 
+  if (layers.has('signal') && m.signal) out.push(...signalDrawables(m.signal, ctx));
+
   for (const l of m.levels) {
     const wedge = squeezeWedge(l, ctx);
     if (wedge) out.push(wedge);
@@ -180,6 +185,39 @@ function squeezeWedge(l: Level, ctx: DrawContext): Drawable | null {
       l.side === 'resistance' ? 'максимумы на уровне, минимумы растут' : 'минимумы на уровне, максимумы падают'
     }`,
   };
+}
+
+/** A structure-break setup: a badge at the break, the entry zone, and short SL/TP lines at the right edge. */
+function signalDrawables(s: NonNullable<Markup['signal']>, ctx: DrawContext): Drawable[] {
+  const bull = s.dir === 'bull';
+  const rgb = bull ? GREEN : RED;
+  const t1 = ctx.lastTime - SIGNAL_LINE_BARS * ctx.tfMs;
+  const why = s.reasons.join(', ');
+  const rr = (x: number) => '1:' + x.toFixed(1);
+  return [
+    {
+      kind: 'marker', time: s.breakTime, position: bull ? 'below' : 'above',
+      text: (bull ? '▲' : '▼') + ' Слом · ' + s.grade, color: rgba(rgb, 1),
+      tooltip: 'Слом структуры ' + (bull ? 'вверх' : 'вниз') + ' (' + s.grade + '): ' + why,
+    },
+    {
+      kind: 'rect', t1: s.entry.startTime, t2: null, top: s.entry.top, bottom: s.entry.bottom, color: rgba(rgb, 0.15),
+      label: 'вход ' + s.entry.kind,
+      tooltip: 'Вход ' + fmtPrice(s.entry.bottom) + '–' + fmtPrice(s.entry.top) + (s.status === 'active' ? ' · цена в зоне' : ' · ждём отката') + ' · ' + why,
+    },
+    {
+      kind: 'segment', t1, t2: null, price: s.stop, color: rgba(RED, 0.9), dash: true, label: 'SL ' + fmtPrice(s.stop),
+      tooltip: 'Стоп за снятием ликвидности ' + fmtPrice(s.sweep.price),
+    },
+    {
+      kind: 'segment', t1, t2: null, price: s.tp1, color: rgba(GREEN, 0.9), dash: true,
+      label: 'TP1 ' + fmtPrice(s.tp1) + ' · ' + rr(s.rr1), tooltip: 'TP1: ближайшая ликвидность · риск/прибыль ' + rr(s.rr1),
+    },
+    {
+      kind: 'segment', t1, t2: null, price: s.tp2, color: rgba(GREEN, 0.9), dash: true,
+      label: 'TP2 ' + fmtPrice(s.tp2) + ' · ' + rr(s.rr2), tooltip: 'TP2: следующая ликвидность · риск/прибыль ' + rr(s.rr2),
+    },
+  ];
 }
 
 /** The drawable under the cursor (last drawn wins); segments within 4 px. Only rects and segments are hit-tested. */
