@@ -80,6 +80,24 @@ export class BinanceRest {
       .map((s) => s.symbol);
   }
 
+  /** 24h statistics of every futures symbol (weight 40). */
+  async fetchTickers24h(): Promise<{ symbol: string; quoteVolume: number; lastPrice: number }[]> {
+    const rows = await this.get<{ symbol: string; quoteVolume: string; lastPrice: string }[]>('/fapi/v1/ticker/24hr');
+    return rows.map((r) => ({ symbol: r.symbol, quoteVolume: Number(r.quoteVolume), lastPrice: Number(r.lastPrice) }));
+  }
+
+  /** Current open interest of one symbol, in contracts (weight 1). */
+  async fetchOpenInterest(symbol: string): Promise<number> {
+    const r = await this.get<{ openInterest: string }>(`/fapi/v1/openInterest?symbol=${encodeURIComponent(symbol)}`);
+    return Number(r.openInterest);
+  }
+
+  /** Last funding rate of every symbol (weight 10). */
+  async fetchFunding(): Promise<Map<string, number>> {
+    const rows = await this.get<{ symbol: string; lastFundingRate: string }[]>('/fapi/v1/premiumIndex');
+    return new Map(rows.map((r) => [r.symbol, Number(r.lastFundingRate)]));
+  }
+
   private async get<T>(path: string): Promise<T> {
     const paused = this.pausedUntil;
     if (paused) throw new RateLimitError(paused);
