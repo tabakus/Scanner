@@ -9,6 +9,7 @@ import { findLiquidity } from './liquidity.ts';
 import { findOrderBlocks } from './orderBlocks.ts';
 import { DEFAULT_ANALYSIS, type AnalysisSettings } from './settings.ts';
 import { detectStructure, type IndexedBreak } from './structure.ts';
+import { findBreakSignal } from './structureBreak.ts';
 import { findSwings, type IndexedSwing } from './swings.ts';
 
 /** Extra data for key levels: daily candles (previous day/week/month extremes) and the higher timeframe. */
@@ -44,6 +45,11 @@ export function analyze(
   const retest = fib ? findRetest(fib, findLevels(closed, intSwings, atrValues, s.levels)) : undefined;
   if (fib && retest !== undefined) fib.retest = retest;
 
+  const signal = findBreakSignal(closed, atrValues, intSwings, { ...s.breakSignal, swingN: s.swingInternal }, {
+    ...(ctx.htf ? htfContext(ctx.htf.candles, s) : {}),
+    pools: liquidity,
+  });
+
   return {
     swings: [...extSwings, ...intSwings].sort((a, b) => a.time - b.time).map(stripSwing),
     breaks: [...ext.breaks, ...int.breaks].sort((a, b) => a.breakTime - b.breakTime).map(stripBreak),
@@ -52,6 +58,22 @@ export function analyze(
     liquidity,
     levels,
     fib,
+    signal,
+  };
+}
+
+/** Higher-timeframe trend (external structure) and its order blocks / FVGs for the structure-break signal. */
+function htfContext(candles: readonly Candle[], s: AnalysisSettings) {
+  const closed = candles.filter((c) => c.closed);
+  const atrValues = atr(closed, s.atrPeriod);
+  const swings = findSwings(closed, s.swingExternal, 'external');
+  const { breaks, trend } = detectStructure(closed, swings, s.swingExternal, { breakBy: s.breakBy });
+  return {
+    htfTrend: trend,
+    htfZones: [
+      ...findOrderBlocks(closed, breaks, { zone: s.obZone, maxPerSide: s.obMaxPerSide }),
+      ...findFvgs(closed, atrValues, { minAtr: s.fvgMinAtr }),
+    ],
   };
 }
 

@@ -75,4 +75,29 @@ export interface Markup {
   liquidity: LiquidityPool[];
   levels: Level[];
   fib: FibGrid | null;
+  /** The latest structure-break setup, if one is live. */
+  signal?: BreakSignal | null;
+}
+
+/** A change-of-character setup ready to trade (see core/structureBreak.ts). */
+export interface BreakSignal {
+  dir: Dir;
+  /** A: the new direction agrees with the higher timeframe trend; B: against it. */
+  grade: 'A' | 'B';
+  /** waiting: the pullback into the entry zone has not come yet; active: price is in the zone. */
+  status: 'waiting' | 'active';
+  breakTime: number;
+  /** The internal swing that was closed through. */
+  breakPrice: number;
+  /** The extreme that took the liquidity. */
+  sweep: { time: number; price: number };
+  entry: { kind: 'FVG' | 'OB'; top: number; bottom: number; startTime: number };
+  stop: number;
+  tp1: number;
+  tp2: number;
+  /** Reward-to-risk from the middle of the entry zone. */
+  rr1: number;
+  rr2: number;
+  /** Conditions that came together, for the tooltip. */
+  reasons: string[];
 }

@@ -89,7 +89,7 @@ test('status follows stream and rate limit', () => {
 test('returns markup with candles', async () => {
   const { app } = setup();
   const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' })).json();
-  expect(Object.keys(body.markup).sort()).toEqual(['breaks', 'fib', 'fvgs', 'levels', 'liquidity', 'orderBlocks', 'swings']);
+  expect(Object.keys(body.markup).sort()).toEqual(['breaks', 'fib', 'fvgs', 'levels', 'liquidity', 'orderBlocks', 'signal', 'swings']);
   expect(body.htfMarkup).toBeUndefined();
 });
 
