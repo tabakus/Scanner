@@ -1,9 +1,10 @@
 import { autoHtf, isTimeframe, type Timeframe } from '@sm/shared';
-import { fetchChart } from './api.ts';
+import { fetchChart, fetchScreener } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
 import { loadLayerState, renderLayerControls } from './ui/layers.ts';
+import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
 import './styles.css';
 
@@ -49,8 +50,22 @@ const header = new Header(headerEl, {
 });
 renderLayerControls(headerEl, layerState, (s) => view.setLayers(s.layers));
 
+const screener = new ScreenerPanel(document.getElementById('screener')!, {
+  onOpen: (symbol) => void open(symbol, target().tf),
+});
+void fetchScreener().then((rows) => screener.setRows(rows));
+
+// On narrow screens the list is hidden behind a toggle.
+const listToggle = document.createElement('button');
+listToggle.className = 'list-toggle';
+listToggle.textContent = '☰';
+listToggle.title = 'Список монет';
+listToggle.addEventListener('click', () => document.body.classList.toggle('show-list'));
+headerEl.prepend(listToggle);
+
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
+  screener.setActive(symbol);
   header.setError('');
   try {
     if (!(await controller.openChart(symbol, tf, autoHtf(tf)))) return; // superseded by a later request
@@ -60,12 +75,14 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
   } catch (err) {
     header.setError(err instanceof Error ? err.message : String(err));
     header.show(state.symbol, state.tf);
+    screener.setActive(state.symbol);
     if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf, autoHtf(state.tf));
   }
 }
 
 socket.onMessage((msg) => {
-  if (msg.type === 'bar') controller.onBar(msg);
+  if (msg.type === 'screener') screener.setRows(msg.rows);
+  else if (msg.type === 'bar') controller.onBar(msg);
   else if (msg.type === 'markup') controller.onMarkup(msg);
   else if (msg.type === 'reset') {
     const t = target();

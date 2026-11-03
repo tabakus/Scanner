@@ -102,3 +102,52 @@ html, body {
   white-space: nowrap;
 }
 
+
+#body { flex: 1; min-height: 0; display: flex; }
+#body #chart { flex: 1; min-width: 0; }
+
+#screener {
+  width: 330px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  font-size: 12px;
+}
+.scr-tabs { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); }
+.scr-tabs button {
+  flex: 1; padding: 4px 6px; background: transparent; color: var(--muted); border: 0; border-radius: 4px; cursor: pointer;
+}
+.scr-tabs button.active { color: var(--accent); background: #1e2329; }
+.scr-scroll { flex: 1; overflow-y: auto; }
+.scr-table { width: 100%; border-collapse: collapse; }
+.scr-table th {
+  position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 500; text-align: left;
+  padding: 4px 4px; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.scr-table th.sortable { cursor: pointer; }
+.scr-table th.sortable:hover { color: var(--text); }
+.scr-table td { padding: 4px 4px; border-bottom: 1px solid #1b2028; white-space: nowrap; }
+.scr-table tbody tr { cursor: pointer; }
+.scr-table tbody tr:hover { background: #1a1f26; }
+.scr-table tr.active { background: #20262e; }
+.scr-table tr.flash { animation: scr-flash 2.5s ease-out; }
+@keyframes scr-flash { from { background: rgba(240, 185, 11, 0.35); } to { background: transparent; } }
+.scr-table .star { color: var(--accent); width: 14px; }
+.scr-table .score.hot { color: var(--ok); font-weight: 600; }
+.scr-table .up { color: var(--ok); }
+.scr-table .down { color: var(--bad); }
+.scr-table .muted { color: var(--muted); }
+.scr-table .empty { text-align: center; padding: 12px; }
+.setup { display: inline-block; margin-right: 3px; padding: 0 3px; border-radius: 3px; font-size: 11px; }
+.setup.bull { color: #26a69a; background: rgba(38, 166, 154, 0.15); }
+.setup.bear { color: #ef5350; background: rgba(239, 83, 80, 0.15); }
+
+#header .list-toggle { display: none; }
+@media (max-width: 700px) {
+  #header .list-toggle { display: inline-block; }
+  #screener { display: none; position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: min(330px, 100vw); }
+  body.show-list #screener { display: flex; }
+  #body { position: relative; }
+}

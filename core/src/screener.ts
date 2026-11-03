@@ -106,7 +106,7 @@ function oiChange(samples: readonly { time: number; value: number }[], ago: numb
 
 /**
  * Setups on one timeframe: squeezes into breakout levels, fresh volume breakouts of tested levels
- * (within the last 3 closed candles, not false), and the live structure-break signal.
+ * (within the last 3 closed candles, not false), and the live structure-break signal — at most one per kind and direction.
  */
 export function detectSetups(candles: readonly Candle[], markup: Markup, tf: Timeframe): Setup[] {
   const out: Setup[] = [];
@@ -125,7 +125,13 @@ export function detectSetups(candles: readonly Candle[], markup: Markup, tf: Tim
   }
   const sig = markup.signal;
   if (sig) out.push({ kind: 'break', tf, dir: sig.dir, grade: sig.grade, price: sig.breakPrice, time: sig.breakTime });
-  return out;
+  // One badge per kind and direction: the latest event wins.
+  const latest = new Map<string, Setup>();
+  for (const x of out) {
+    const k = x.kind + x.dir;
+    if (!latest.has(k) || latest.get(k)!.time < x.time) latest.set(k, x);
+  }
+  return out.filter((x) => latest.get(x.kind + x.dir) === x);
 }
 
 /** Rank of each value among the others: (smaller + 0.5 × equal others) / (n − 1); null → 0, a lone value → 1. */

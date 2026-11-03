@@ -119,6 +119,15 @@ test('detectSetups flags squeezes and structure-break signals', () => {
   ]);
 });
 
+test('detectSetups keeps one badge per kind, timeframe and direction', () => {
+  const lvl = (price: number) => ({
+    price, side: 'resistance' as const, touches: 3, strength: 8, firstTime: 0, lastTouchTime: price, compression: true, tags: [],
+  });
+  expect(detectSetups([], markup({ levels: [lvl(10), lvl(12)] }), '15m')).toEqual([
+    { kind: 'squeeze', tf: '15m', dir: 'bull', price: 12, time: 12 },
+  ]);
+});
+
 test('detectSetups flags a fresh volume breakout of a tested level', () => {
   // Resistance ~10 touched by three swing highs (3 lower bars each side), then a 3× volume close above it.
   type R = [number, number, number, number, number];

@@ -1,4 +1,4 @@
-import type { Candle, Markup, Timeframe } from '@sm/shared';
+import type { Candle, Markup, ScreenerRow, Timeframe } from '@sm/shared';
 
 export interface ChartResponse {
   symbol: string;
@@ -16,4 +16,10 @@ export async function fetchChart(symbol: string, tf: Timeframe, htf?: Timeframe)
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
   return body as ChartResponse;
+}
+
+export async function fetchScreener(): Promise<ScreenerRow[]> {
+  const res = await fetch('/api/screener');
+  if (!res.ok) return [];
+  return ((await res.json()) as { rows: ScreenerRow[] }).rows;
 }
