@@ -103,7 +103,7 @@ export function markupToDrawables(
   for (const z of [above, below]) {
     if (!z) continue;
     out.push({
-      kind: 'rect', t1: z.startTime, t2: null, top: z.top, bottom: z.bottom, color: rgba(REVERSAL, 0.12),
+      kind: 'rect', t1: z.startTime, t2: null, top: z.top, bottom: z.bottom, color: rgba(REVERSAL, 0.07),
       label: 'разворот', tooltip: `Зона разворота (${htf ? 'OB старшего ТФ' : 'OB'}) · ${fmtTime(z.startTime)}`,
     });
   }

@@ -32,11 +32,22 @@ export class ChartView {
   constructor(readonly el: HTMLElement) {
     this.chart = createChart(el, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: '#0b0e11' }, textColor: '#b7bdc6' },
-      grid: { vertLines: { color: '#1b2028' }, horzLines: { color: '#1b2028' } },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#2b3139' },
-      rightPriceScale: { borderColor: '#2b3139' },
-      crosshair: { mode: 0 },
+      layout: {
+        background: { type: ColorType.Solid, color: '#0b0e11' },
+        textColor: '#848e9c',
+        fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+        fontSize: 11,
+      },
+      // Quiet grid: faint horizontal lines only.
+      grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(43,49,57,0.45)' } },
+      // Room on the right so the last candles and the right-edge labels do not sit on the price scale.
+      timeScale: { timeVisible: true, secondsVisible: false, borderVisible: false, rightOffset: 12, barSpacing: 7 },
+      rightPriceScale: { borderVisible: false },
+      crosshair: {
+        mode: 0,
+        vertLine: { color: 'rgba(132,142,156,0.4)', labelBackgroundColor: '#2b3139' },
+        horzLine: { color: 'rgba(132,142,156,0.4)', labelBackgroundColor: '#2b3139' },
+      },
     });
     this.candles = this.chart.addSeries(CandlestickSeries, {
       upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
