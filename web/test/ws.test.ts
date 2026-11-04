@@ -40,3 +40,36 @@ test('notifies reconnect listeners on reopen but not on first open', async () =>
   expect(reconnect).toHaveBeenCalledTimes(1);
   expect(sockets[1].sent.map((m) => JSON.parse(m).type)).toEqual(['subscribeChart']);
 });
+
+test('resends the last minis set after reconnect', async () => {
+  const sockets: FakeWs[] = [];
+  const s = new ServerSocket('ws://x/ws', () => {
+    const f = new FakeWs();
+    sockets.push(f);
+    return f as unknown as WebSocket;
+  });
+  sockets[0].open();
+  s.send({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }] });
+  s.send({ type: 'subscribeMinis', pairs: [] });
+  sockets[0].drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[1].open();
+  const minis = sockets[1].sent.map((d) => JSON.parse(d)).filter((m) => m.type === 'subscribeMinis');
+  expect(minis).toEqual([{ type: 'subscribeMinis', pairs: [] }]);
+});
+
+test('does not resend a chart subscription that was unsubscribed', async () => {
+  const sockets: FakeWs[] = [];
+  const s = new ServerSocket('ws://x/ws', () => {
+    const f = new FakeWs();
+    sockets.push(f);
+    return f as unknown as WebSocket;
+  });
+  sockets[0].open();
+  s.send({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '1m' });
+  s.send({ type: 'unsubscribeChart' });
+  sockets[0].drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[1].open();
+  expect(sockets[1].sent.map((d) => JSON.parse(d).type)).not.toContain('subscribeChart');
+});
