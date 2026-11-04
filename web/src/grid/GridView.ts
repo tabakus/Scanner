@@ -55,7 +55,17 @@ export class GridView {
 
   constructor(private readonly el: HTMLElement, private readonly deps: GridViewDeps) {
     ({ sort: this.sort, tf: this.tf } = loadView());
-    this.subs = new MiniSubscriptions((pairs) => this.deps.send(pairs));
+    // A card loads its history when its pair enters the streamed set, after that set went out: the server
+    // then fetches once (the history request joins the subscription's load), and a card that was out of
+    // the set (scrolled away > 60 s, chart screen, new timeframe) gets fresh history without gaps.
+    this.subs = new MiniSubscriptions((pairs) => this.deps.send(pairs), {
+      onEnter: (pairs) => {
+        for (const p of pairs) {
+          const card = this.cards.get(p.symbol);
+          if (card && card.tf === p.tf) void card.load();
+        }
+      },
+    });
 
     const bar = document.createElement('div');
     bar.className = 'grid-bar';
@@ -192,12 +202,11 @@ export class GridView {
     }
   }
 
-  /** Puts a card in or out of the subscription set and loads its history on first sight. */
+  /** Puts a card in or out of the subscription set (history loads when it enters, see the constructor). */
   private track(symbol: string, visible: boolean): void {
     const card = this.cards.get(symbol);
     if (!card) return;
     this.subs.setVisible(symbol, { symbol, tf: card.tf }, visible);
-    if (visible && !card.loaded) void card.load();
   }
 
   private setSort(sort: GridSort): void {

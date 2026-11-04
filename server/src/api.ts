@@ -148,13 +148,16 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         }
         for (const [key, p] of next) {
           if (minis.has(key)) continue;
-          minis.set(key, feed.load(p.symbol, p.tf).then(
+          const ready: Promise<boolean> = feed.load(p.symbol, p.tf).then(
             () => true,
             (err) => {
               app.log.warn({ err, ...p }, 'mini chart subscribe failed');
+              // Forget the failed pair, so the next set the browser sends retries it.
+              if (minis.get(key) === ready) minis.delete(key);
               return false;
             },
-          ));
+          );
+          minis.set(key, ready);
         }
       };
       const onStatus = (status: ConnStatus) => send({ type: 'status', status });

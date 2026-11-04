@@ -382,3 +382,18 @@ test('duplicate pairs in one minis set take one reference', async () => {
   ws.terminate();
   await app.close();
 });
+
+test('a failed mini subscription is retried when the set is sent again', async () => {
+  const { app, stream, rest, connect } = setupMinis();
+  rest.fetchKlines.mockRejectedValueOnce(new Error('429'));
+  const { ws } = await connect();
+  const set = JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }] });
+  ws.send(set);
+  await vi.waitFor(() => expect(rest.fetchKlines).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(stream.subscribe).not.toHaveBeenCalled();
+  ws.send(set);
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledWith(['btcusdt@kline_5m']));
+  ws.terminate();
+  await app.close();
+});

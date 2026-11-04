@@ -15,7 +15,7 @@ export class GridCard {
   readonly el: HTMLElement;
   readonly symbol: string;
   tf: GridTf;
-  /** History was requested at least once (the first time the card came into view). */
+  /** History was requested for the current timeframe. */
   loaded = false;
   private readonly stats: HTMLElement;
   private readonly state: HTMLElement;
@@ -90,12 +90,18 @@ export class GridCard {
     }));
   }
 
-  /** Switches the timeframe and reloads (when the card was loaded before). */
+  /**
+   * Switches the timeframe. The chart waits for `load()`, which the grid calls once the new pair is
+   * in the streamed set; any request in flight for the old timeframe is dropped.
+   */
   setTf(tf: GridTf): void {
     if (tf === this.tf) return;
     this.tf = tf;
     this.markTf();
-    if (this.loaded) void this.load();
+    this.seq++;
+    this.loaded = false;
+    this.ready = false;
+    this.setState('загрузка…');
   }
 
   /** Fetches the history of the current timeframe; an answer for an older request is ignored. */

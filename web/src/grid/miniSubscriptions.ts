@@ -19,15 +19,18 @@ export class MiniSubscriptions {
   private readonly debounceMs: number;
   private readonly max: number;
   private pending: ReturnType<typeof setTimeout> | null = null;
-  private lastSent = '';
+  /** Pair keys of the set last sent. */
+  private sent = new Set<string>();
+  private readonly onEnter?: (pairs: MiniPair[]) => void;
 
   constructor(
     private readonly send: (pairs: MiniPair[]) => void,
-    opts: { lingerMs?: number; debounceMs?: number; max?: number } = {},
+    opts: { lingerMs?: number; debounceMs?: number; max?: number; onEnter?: (pairs: MiniPair[]) => void } = {},
   ) {
     this.lingerMs = opts.lingerMs ?? 60_000;
     this.debounceMs = opts.debounceMs ?? 300;
     this.max = opts.max ?? 24;
+    this.onEnter = opts.onEnter;
   }
 
   /** Card `key` (its symbol) shows `pair` and is on screen or not; a new pair replaces the old one at once. */
@@ -38,7 +41,6 @@ export class MiniSubscriptions {
       this.entries.set(key, { pair, visible: true });
       return this.schedule();
     }
-    const changed = pairKey(e.pair) !== pairKey(pair);
     e.pair = pair;
     if (visible) {
       if (e.linger) clearTimeout(e.linger);
@@ -48,7 +50,8 @@ export class MiniSubscriptions {
       e.visible = false;
       e.linger = setTimeout(() => this.remove(key), this.lingerMs);
     }
-    if (changed) this.schedule();
+    // Visibility decides which pairs survive the cap, so any change may alter the set (flush skips no-ops).
+    this.schedule();
   }
 
   /** Drops the card at once (it left the list). */
@@ -82,11 +85,14 @@ export class MiniSubscriptions {
     }, this.debounceMs);
   }
 
+  /** Sends the set when it changed, then reports the pairs that were not in the previous one. */
   private flush(): void {
     const pairs = this.pairs();
-    const sig = pairs.map(pairKey).sort().join(',');
-    if (sig === this.lastSent && this.lastSent !== '') return;
-    this.lastSent = sig;
+    const next = new Set(pairs.map(pairKey));
+    if (next.size === this.sent.size && [...next].every((k) => this.sent.has(k))) return;
+    const entered = pairs.filter((p) => !this.sent.has(pairKey(p)));
+    this.sent = next;
     this.send(pairs);
+    if (entered.length) this.onEnter?.(entered);
   }
 }

@@ -62,11 +62,15 @@ test('remove and clear drop pairs without delay', async () => {
   const { send, subs } = make();
   subs.setVisible('A', p('AUSDT'), true);
   subs.setVisible('B', p('BUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
   subs.remove('A');
   expect(keys(subs.pairs())).toEqual(['BUSDT:5m']);
   subs.clear();
   expect(subs.pairs()).toEqual([]);
   expect(send).toHaveBeenLastCalledWith([]);
+  const calls = send.mock.calls.length;
+  subs.clear();
+  expect(send).toHaveBeenCalledTimes(calls);
 });
 
 test('caps at 24 pairs, visible ones first', async () => {
@@ -78,4 +82,49 @@ test('caps at 24 pairs, visible ones first', async () => {
   const sent = send.mock.calls.at(-1)![0];
   expect(sent).toHaveLength(24);
   expect(sent.some((x) => x.symbol === 'HIDDENUSDT')).toBe(false);
+});
+
+test('reports pairs that entered the sent set, after sending', async () => {
+  const send = vi.fn<(pairs: MiniPair[]) => void>();
+  const entered: string[][] = [];
+  const subs = new MiniSubscriptions(send, { onEnter: (pairs) => entered.push(keys(pairs)) });
+  subs.setVisible('A', p('AUSDT'), true);
+  expect(entered).toEqual([]);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(entered).toEqual([['AUSDT:5m']]);
+  subs.setVisible('A', p('AUSDT', '1h'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(entered.at(-1)).toEqual(['AUSDT:1h']);
+});
+
+test('a pair re-entering after it was dropped is reported again', async () => {
+  const entered: string[][] = [];
+  const subs = new MiniSubscriptions(() => {}, { onEnter: (pairs) => entered.push(keys(pairs)) });
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  subs.setVisible('A', p('AUSDT'), false);
+  await vi.advanceTimersByTimeAsync(60_300);
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(entered).toEqual([['AUSDT:5m'], ['AUSDT:5m']]);
+  subs.clear();
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(entered).toHaveLength(3);
+});
+
+test('over the cap, scrolling back re-sends the cards that were cut', async () => {
+  const send = vi.fn<(pairs: MiniPair[]) => void>();
+  const subs = new MiniSubscriptions(send);
+  for (let i = 0; i < 24; i++) subs.setVisible(`T${i}`, p(`T${i}USDT`), true);
+  await vi.advanceTimersByTimeAsync(300);
+  for (let i = 0; i < 24; i++) subs.setVisible(`T${i}`, p(`T${i}USDT`), false);
+  for (let i = 0; i < 24; i++) subs.setVisible(`B${i}`, p(`B${i}USDT`), true);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(send.mock.calls.at(-1)![0].every((x) => x.symbol.startsWith('B'))).toBe(true);
+  for (let i = 0; i < 24; i++) subs.setVisible(`B${i}`, p(`B${i}USDT`), false);
+  for (let i = 0; i < 24; i++) subs.setVisible(`T${i}`, p(`T${i}USDT`), true);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(send.mock.calls.at(-1)![0].every((x) => x.symbol.startsWith('T'))).toBe(true);
 });
