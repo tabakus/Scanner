@@ -7,7 +7,7 @@ import {
   type ISeriesApi,
 } from 'lightweight-charts';
 import type { Candle, Markup } from '@sm/shared';
-import { pricePrecision, toChartTime } from './bars.ts';
+import { pricePrecision, toCandle, toChartTime, toVolume } from './bars.ts';
 import { hitTest, markupToDrawables, type Drawable, type LayerId } from './drawables.ts';
 import { Overlay } from './overlay.ts';
 
@@ -125,9 +125,3 @@ export class ChartView {
   }
 }
 
-const toCandle = (c: Candle) => ({ time: toChartTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close });
-const toVolume = (c: Candle) => ({
-  time: toChartTime(c.time),
-  value: c.volume,
-  color: c.close >= c.open ? 'rgba(38,166,154,0.5)' : 'rgba(239,83,80,0.5)',
-});

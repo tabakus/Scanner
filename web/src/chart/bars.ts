@@ -47,3 +47,11 @@ export function logicalToX(logical: number, toX: (whole: number) => number | nul
   const b = toX(lo + 1);
   return b === null ? null : a + (b - a) * (logical - lo);
 }
+
+/** A candle and its volume bar in lightweight-charts form. */
+export const toCandle = (c: Candle) => ({ time: toChartTime(c.time), open: c.open, high: c.high, low: c.low, close: c.close });
+export const toVolume = (c: Candle) => ({
+  time: toChartTime(c.time),
+  value: c.volume,
+  color: c.close >= c.open ? 'rgba(38,166,154,0.5)' : 'rgba(239,83,80,0.5)',
+});

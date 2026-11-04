@@ -22,3 +22,12 @@ export async function fetchScreener(): Promise<ScreenerRow[]> {
   if (!res.ok) return [];
   return ((await res.json()) as { rows: ScreenerRow[] }).rows;
 }
+
+/** History of one grid card (candles only). */
+export async function fetchCandles(symbol: string, tf: Timeframe, limit = 300): Promise<Candle[]> {
+  const q = new URLSearchParams({ symbol, tf, limit: String(limit) });
+  const res = await fetch(`/api/candles?${q}`);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return (body as { candles: Candle[] }).candles;
+}
