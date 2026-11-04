@@ -23,7 +23,7 @@ const logger = {
 
 const rest = new BinanceRest();
 const stream = new BinanceStream();
-/** Charts keep the full 1500-bar REST history; the screener has its own store with default capacities. */
+/** Charts keep the full 1500-bar REST history. */
 const CHART_CAPACITY = 1500;
 const store = new CandleStore({
   '1m': CHART_CAPACITY, '5m': CHART_CAPACITY, '15m': CHART_CAPACITY,
@@ -33,7 +33,7 @@ const feed = new ChartFeed({ rest, stream, store });
 const status = new StatusTracker(stream, rest);
 
 const symbols = new Set(await rest.fetchSymbols());
-const screener = new Screener({ rest, stream });
+const screener = new Screener({ rest });
 // The screener refreshes exchange info hourly, so new listings become openable without a restart.
 const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener }, { logger });
 
@@ -46,8 +46,8 @@ setInterval(() => status.refresh(), 1000).unref();
 stream.start();
 await app.listen({ port: PORT, host: '127.0.0.1' });
 app.log.info(`${symbols.size} USDT perpetual symbols loaded`);
-// The list fills in as history is fetched; the server is usable meanwhile.
+// The first list arrives after one ticker request; the server is usable meanwhile.
 screener.start().then(
-  () => app.log.info(`screener: ${screener.rows.length} coins with 24h turnover >= $100M`),
+  () => app.log.info(`screener: ${screener.rows.length} coins with 24h turnover >= $150M`),
   (err) => app.log.error({ err }, 'screener start failed'),
 );

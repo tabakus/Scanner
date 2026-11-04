@@ -6,7 +6,6 @@ export interface ChartResponse {
   candles: Candle[];
   markup: Markup;
   htf?: Timeframe;
-  htfMarkup?: Markup;
 }
 
 export async function fetchChart(symbol: string, tf: Timeframe, htf?: Timeframe): Promise<ChartResponse> {

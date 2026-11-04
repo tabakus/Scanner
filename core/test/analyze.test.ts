@@ -18,7 +18,7 @@ test('handles short history', () => {
     const candles = bars(Array.from({ length: n }, (_, i) => [10 + (i % 3), 12 + (i % 5), 9 - (i % 2), 11]));
     const m = analyze(candles, '1m');
     expect(m.fib).toBeNull();
-    for (const k of ['swings', 'breaks', 'orderBlocks', 'fvgs', 'liquidity', 'levels'] as const) {
+    for (const k of ['swings', 'liquidity', 'levels'] as const) {
       expect(Array.isArray(m[k])).toBe(true);
     }
   }
@@ -42,18 +42,7 @@ test('does not repaint history', () => {
     const b = analyze(candles.slice(0, n + 50), '15m');
     const key = (x: object) => JSON.stringify(x);
     const bSwings = new Set(b.swings.map(key));
-    const bBreaks = new Set(b.breaks.map(key));
     for (const s of a.swings) expect(bSwings.has(key(s))).toBe(true);
-    for (const br of a.breaks) expect(bBreaks.has(key(br))).toBe(true);
-    for (const z of [...a.orderBlocks, ...a.fvgs]) {
-      const same = [...b.orderBlocks, ...b.fvgs].find(
-        (y) => y.kind === z.kind && y.dir === z.dir && y.startTime === z.startTime,
-      );
-      if (!same) continue;
-      if (z.kind === 'OB') expect([same.top, same.bottom]).toEqual([z.top, z.bottom]);
-      else if (z.dir === 'bull') expect(same.bottom).toBe(z.bottom);
-      else expect(same.top).toBe(z.top);
-    }
   }
 });
 
@@ -92,19 +81,6 @@ test('XRP 4h regression: no squeeze after price undercut the rising lows', () =>
   expect(m.levels.filter((l) => l.compression)).toEqual([]);
 });
 
-test('structure-break signal on real data is null or consistent', () => {
-  for (const [file, tf] of [['BTCUSDT-15m.json', '15m'], ['ETHUSDT-5m.json', '5m'], ['SOLUSDT-1h.json', '1h'], ['XRPUSDT-4h.json', '4h']] as const) {
-    const candles = load(file);
-    const s = analyze(candles, tf, undefined, { htf: { candles, tf } }).signal;
-    expect(s === null || typeof s === 'object').toBe(true);
-    if (!s) continue;
-    const sign = s.dir === 'bull' ? 1 : -1;
-    expect((s.entry.bottom - s.stop) * sign).toBeGreaterThan(0);
-    expect((s.tp1 - s.entry.top) * sign).toBeGreaterThan(0);
-    expect(s.rr1).toBeGreaterThanOrEqual(2);
-  }
-});
-
 test('smoke on real fixtures', () => {
   const files = readdirSync(FIXTURES).filter((f) => f.endsWith('.json'));
   expect(files.length).toBeGreaterThanOrEqual(3);
@@ -112,14 +88,14 @@ test('smoke on real fixtures', () => {
     const tf = f.replace('.json', '').split('-')[1] as Timeframe;
     const candles = load(f);
     const m: Markup = analyze(candles, tf);
-    expect(m.breaks.length).toBeGreaterThan(0);
+    expect(m.swings.length).toBeGreaterThan(0);
     expect(allNumbers(m).every(Number.isFinite)).toBe(true);
     const first = candles[0].time;
     const last = candles[candles.length - 1].time;
-    for (const t of [...m.swings.map((s) => s.time), ...m.breaks.map((b) => b.breakTime)]) {
+    for (const t of m.swings.map((s) => s.time)) {
       expect(t).toBeGreaterThanOrEqual(first);
       expect(t).toBeLessThanOrEqual(last);
     }
-    expect(m.breaks.every((b) => !('breakIndex' in b))).toBe(true);
+    expect(m.swings.every((s) => !('index' in s))).toBe(true);
   }
 });

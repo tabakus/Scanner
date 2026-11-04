@@ -1,50 +1,40 @@
-import type { ScreenerRow, Setup } from '@sm/shared';
+import type { ScreenerRow } from '@sm/shared';
 
-export type ScreenerTab = 'inPlay' | 'setups' | 'watchlist' | 'all';
-export type SortKey = 'score' | 'rvol15' | 'chg1h' | 'oiChg1h' | 'symbol';
+export type ScreenerTab = 'watchlist' | 'all';
+export type SortKey = 'symbol' | 'quoteVolume' | 'changePct' | 'volatilityPct' | 'trades';
 export interface SortOrder {
   key: SortKey;
   desc: boolean;
 }
 
-/**
- * Rows of a tab: coins with setups first, then by the sort key; loading rows and missing values always last.
- */
+export const DEFAULT_SORT: SortOrder = { key: 'quoteVolume', desc: true };
+export const SORT_KEYS: readonly SortKey[] = ['symbol', 'quoteVolume', 'changePct', 'volatilityPct', 'trades'];
+
+/** Rows of a tab, sorted by the key. */
 export function visibleRows(
   rows: readonly ScreenerRow[],
   tab: ScreenerTab,
   watchlist: ReadonlySet<string>,
   sort: SortOrder,
 ): ScreenerRow[] {
-  const inTab = rows.filter((r) =>
-    tab === 'inPlay' ? r.inPlay : tab === 'setups' ? r.setups.length > 0 : tab === 'watchlist' ? watchlist.has(r.symbol) : true);
-  const value = (r: ScreenerRow): number | string | null => (sort.key === 'symbol' ? r.symbol : r[sort.key]);
+  const inTab = rows.filter((r) => tab === 'all' || watchlist.has(r.symbol));
   return inTab.sort((a, b) => {
-    const loading = Number(a.status === 'loading') - Number(b.status === 'loading');
-    if (loading) return loading;
-    const setups = Number(b.setups.length > 0) - Number(a.setups.length > 0);
-    if (setups) return setups;
-    const [va, vb] = [value(a), value(b)];
-    if (va === null || vb === null) return Number(va === null) - Number(vb === null);
+    const [va, vb] = [a[sort.key], b[sort.key]];
     const cmp = typeof va === 'string' ? va.localeCompare(vb as string) : va - (vb as number);
     return sort.desc ? -cmp : cmp;
   });
 }
 
-/** Short badge of a setup: △/▽ squeeze, ⇑/⇓ fresh breakout, ▲A/▼B structure break, with the timeframe. */
-export function setupBadge(s: Setup): string {
-  const up = s.dir === 'bull';
-  if (s.kind === 'squeeze') return `${up ? '△' : '▽'}${s.tf}`;
-  if (s.kind === 'breakout') return `${up ? '⇑' : '⇓'}${s.tf}`;
-  return `${up ? '▲' : '▼'}${s.grade ?? ''} ${s.tf}`;
+/** Signed percent: +2.5%, −1.2%. */
+export function fmtPct(v: number, signed = true): string {
+  const s = Math.abs(v).toFixed(1) + '%';
+  return signed ? (v > 0 ? '+' : v < 0 ? '−' : '') + s : s;
 }
 
-const setupKey = (symbol: string, s: Setup) => `${symbol}|${s.kind}|${s.tf}|${s.dir}|${s.time}`;
-
-/** Symbols that got a setup they did not have in `before` (to flash their rows). */
-export function newSetupKeys(before: readonly ScreenerRow[], after: readonly ScreenerRow[]): Set<string> {
-  const seen = new Set(before.flatMap((r) => r.setups.map((s) => setupKey(r.symbol, s))));
-  const out = new Set<string>();
-  for (const r of after) if (r.setups.some((s) => !seen.has(setupKey(r.symbol, s)))) out.add(r.symbol);
-  return out;
+/** Compact count or amount: 950, 12.3K, 4.5M, 1.2B. */
+export function fmtCompact(v: number): string {
+  for (const [div, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
+    if (Math.abs(v) >= div) return `${(v / div).toFixed(v / div >= 100 ? 0 : 1)}${unit}`;
+  }
+  return String(Math.round(v));
 }

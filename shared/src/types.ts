@@ -19,7 +19,7 @@ export type ConnStatus = 'online' | 'reconnecting' | 'binance_down' | 'rate_limi
 export type ServerMsg =
   | { type: 'bar'; symbol: string; tf: Timeframe; candle: Candle }
   | { type: 'status'; status: ConnStatus }
-  | { type: 'markup'; symbol: string; tf: Timeframe; markup: Markup; htfMarkup?: Markup }
+  | { type: 'markup'; symbol: string; tf: Timeframe; markup: Markup }
   /** Server repaired the chart's history (backfill); the client should refetch it. */
   | { type: 'reset'; symbol: string; tf: Timeframe }
   /** The coin list, sent on connect and at most every 2 s after. */

@@ -75,7 +75,6 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
     const htf = k.htf ? { candles: feed.candles(k.symbol, k.htf), tf: k.htf } : undefined;
     return {
       markup: analyze(feed.candles(k.symbol, k.tf), k.tf, undefined, { daily: feed.candles(k.symbol, '1d'), htf }),
-      ...(htf ? { htfMarkup: analyze(htf.candles, htf.tf) } : {}),
     };
   };
 

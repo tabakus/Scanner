@@ -25,7 +25,20 @@ export interface BinanceRestOptions {
   baseUrl?: string;
 }
 
-type RawKline = [number, string, string, string, string, string, number, ...unknown[]];
+/** One row of /fapi/v1/ticker/24hr, numbers parsed. */
+export interface Ticker24h {
+  symbol: string;
+  quoteVolume: number;
+  lastPrice: number;
+  /** Percent, e.g. 2.5 for +2.5%. */
+  priceChangePercent: number;
+  highPrice: number;
+  lowPrice: number;
+  /** Trades over 24 h. */
+  count: number;
+}
+
+type RawKline =[number, string, string, string, string, string, number, ...unknown[]];
 
 export class BinanceRest {
   private readonly fetchFn: typeof fetch;
@@ -80,22 +93,21 @@ export class BinanceRest {
       .map((s) => s.symbol);
   }
 
-  /** 24h statistics of every futures symbol (weight 40). */
-  async fetchTickers24h(): Promise<{ symbol: string; quoteVolume: number; lastPrice: number }[]> {
-    const rows = await this.get<{ symbol: string; quoteVolume: string; lastPrice: string }[]>('/fapi/v1/ticker/24hr');
-    return rows.map((r) => ({ symbol: r.symbol, quoteVolume: Number(r.quoteVolume), lastPrice: Number(r.lastPrice) }));
-  }
-
-  /** Current open interest of one symbol, in contracts (weight 1). */
-  async fetchOpenInterest(symbol: string): Promise<number> {
-    const r = await this.get<{ openInterest: string }>(`/fapi/v1/openInterest?symbol=${encodeURIComponent(symbol)}`);
-    return Number(r.openInterest);
-  }
-
-  /** Last funding rate of every symbol (weight 10). */
-  async fetchFunding(): Promise<Map<string, number>> {
-    const rows = await this.get<{ symbol: string; lastFundingRate: string }[]>('/fapi/v1/premiumIndex');
-    return new Map(rows.map((r) => [r.symbol, Number(r.lastFundingRate)]));
+  /** 24h rolling statistics of every futures symbol (weight 40). */
+  async fetchTickers24h(): Promise<Ticker24h[]> {
+    const rows = await this.get<{
+      symbol: string; quoteVolume: string; lastPrice: string; priceChangePercent: string;
+      highPrice: string; lowPrice: string; count: number;
+    }[]>('/fapi/v1/ticker/24hr');
+    return rows.map((r) => ({
+      symbol: r.symbol,
+      quoteVolume: Number(r.quoteVolume),
+      lastPrice: Number(r.lastPrice),
+      priceChangePercent: Number(r.priceChangePercent),
+      highPrice: Number(r.highPrice),
+      lowPrice: Number(r.lowPrice),
+      count: Number(r.count),
+    }));
   }
 
   private async get<T>(path: string): Promise<T> {

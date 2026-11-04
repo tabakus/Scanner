@@ -88,24 +88,13 @@ function restWith(body: unknown, urls: string[] = []) {
 
 test('fetchTickers24h parses numbers', async () => {
   const urls: string[] = [];
-  const rest = restWith([{ symbol: 'BTCUSDT', quoteVolume: '123456789.5', lastPrice: '78000.1', volume: '1' }], urls);
-  expect(await rest.fetchTickers24h()).toEqual([{ symbol: 'BTCUSDT', quoteVolume: 123456789.5, lastPrice: 78000.1 }]);
+  const rest = restWith([{
+    symbol: 'BTCUSDT', quoteVolume: '123456789.5', lastPrice: '78000.1', volume: '1',
+    priceChangePercent: '-1.250', highPrice: '79000', lowPrice: '77000.5', count: 1234567,
+  }], urls);
+  expect(await rest.fetchTickers24h()).toEqual([{
+    symbol: 'BTCUSDT', quoteVolume: 123456789.5, lastPrice: 78000.1,
+    priceChangePercent: -1.25, highPrice: 79000, lowPrice: 77000.5, count: 1234567,
+  }]);
   expect(urls[0]).toContain('/fapi/v1/ticker/24hr');
-});
-
-test('fetchOpenInterest returns the open interest', async () => {
-  const urls: string[] = [];
-  const rest = restWith({ symbol: 'ETHUSDT', openInterest: '1500.25', time: 1 }, urls);
-  expect(await rest.fetchOpenInterest('ETHUSDT')).toBe(1500.25);
-  expect(urls[0]).toContain('/fapi/v1/openInterest?symbol=ETHUSDT');
-});
-
-test('fetchFunding maps symbol to rate', async () => {
-  const urls: string[] = [];
-  const rest = restWith([
-    { symbol: 'BTCUSDT', lastFundingRate: '0.00010000' },
-    { symbol: 'ETHUSDT', lastFundingRate: '-0.00025' },
-  ], urls);
-  expect(await rest.fetchFunding()).toEqual(new Map([['BTCUSDT', 0.0001], ['ETHUSDT', -0.00025]]));
-  expect(urls[0]).toContain('/fapi/v1/premiumIndex');
 });

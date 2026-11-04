@@ -10,7 +10,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-type Resp = { candles: Candle[]; markup?: Markup; htfMarkup?: Markup };
+type Resp = { candles: Candle[]; markup?: Markup };
 
 function setup() {
   const requests: { symbol: string; tf: Timeframe; htf?: Timeframe; d: ReturnType<typeof deferred<Resp>> }[] = [];
@@ -60,16 +60,16 @@ test('applies bars only for the current chart', async () => {
   expect(view.update).toHaveBeenCalledWith(bar(60_000));
 });
 
-const MARKUP = { swings: [], breaks: [], orderBlocks: [], fvgs: [], liquidity: [], levels: [], fib: null };
+const MARKUP = { swings: [], liquidity: [], levels: [], fib: null };
 
-test('applies markup from chart response and passes htf', async () => {
+test('applies markup from chart response and passes htf to the request', async () => {
   const { ctl, view, subscribe, requests } = setup();
   const p = ctl.openChart('BTCUSDT', '5m', '1h');
   expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', '1h');
   expect(requests[0].htf).toBe('1h');
-  requests[0].d.resolve({ candles: [bar(0)], markup: MARKUP, htfMarkup: MARKUP });
+  requests[0].d.resolve({ candles: [bar(0)], markup: MARKUP });
   await p;
-  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP, MARKUP);
+  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP);
 });
 
 test('applies markup message only for the current chart', async () => {
@@ -81,7 +81,7 @@ test('applies markup message only for the current chart', async () => {
   ctl.onMarkup({ type: 'markup', symbol: 'ETHUSDT', tf: '5m', markup: MARKUP });
   ctl.onMarkup({ type: 'markup', symbol: 'BTCUSDT', tf: '5m', markup: MARKUP });
   expect(view.setMarkup).toHaveBeenCalledTimes(1);
-  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP, undefined);
+  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP);
 });
 
 test('requested reflects the last requested chart before it loads', async () => {

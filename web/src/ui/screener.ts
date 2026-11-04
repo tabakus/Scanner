@@ -1,26 +1,22 @@
 import type { ScreenerRow } from '@sm/shared';
-import { newSetupKeys, setupBadge, visibleRows, type ScreenerTab, type SortKey, type SortOrder } from './screenerRows.ts';
+import { DEFAULT_SORT, fmtCompact, fmtPct, SORT_KEYS, visibleRows, type ScreenerTab, type SortKey, type SortOrder } from './screenerRows.ts';
 
 const WATCHLIST_KEY = 'sm.watchlist';
-const VIEW_KEY = 'sm.screener';
-const FLASH_MS = 2500;
-const IN_PLAY = 70;
+/** v2: in-play score, setups and OI columns removed; older saved views are ignored. */
+const VIEW_KEY = 'sm.screener.v2';
 
 const TABS: { id: ScreenerTab; label: string }[] = [
-  { id: 'inPlay', label: 'В игре' },
-  { id: 'setups', label: 'Сетапы' },
-  { id: 'watchlist', label: '★' },
   { id: 'all', label: 'Все' },
+  { id: 'watchlist', label: '★' },
 ];
 
-const COLUMNS: { key: SortKey | null; label: string; title: string }[] = [
+const COLUMNS: { key: SortKey | null; label: string; title: string; num?: boolean }[] = [
   { key: null, label: '', title: '' },
   { key: 'symbol', label: 'Монета', title: 'Монета' },
-  { key: 'score', label: 'Балл', title: 'Балл «в игре», 0–100' },
-  { key: null, label: 'Сетап', title: 'Поджатие △▽, свежий пробой ⇑⇓, слом структуры ▲▼ (класс, таймфрейм)' },
-  { key: 'rvol15', label: 'RVOL', title: 'Объём 15 мин к среднему за сутки' },
-  { key: 'chg1h', label: 'Δ1ч', title: 'Изменение цены за час' },
-  { key: 'oiChg1h', label: 'ΔOI', title: 'Изменение открытого интереса за час' },
+  { key: 'changePct', label: 'Δ24ч', title: 'Изменение цены за 24 часа', num: true },
+  { key: 'volatilityPct', label: 'Волат.', title: 'Волатильность за 24 часа: (макс − мин) / мин', num: true },
+  { key: 'trades', label: 'Сделки', title: 'Количество сделок за 24 часа', num: true },
+  { key: 'quoteVolume', label: 'Объём', title: 'Объём торгов за 24 часа, USDT', num: true },
 ];
 
 function load<T>(key: string, fallback: T): T {
@@ -40,15 +36,12 @@ function save(key: string, value: unknown): void {
   }
 }
 
-const pct = (v: number | null) => (v === null ? '—' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(1)}%`);
-
-/** The coin list on the left: tabs, sortable columns, watchlist stars, setup badges; a click opens the chart. */
+/** The coin list on the left: tabs, sortable columns, watchlist stars; a click opens the chart. */
 export class ScreenerPanel {
   private rows: ScreenerRow[] = [];
   private tab: ScreenerTab;
   private sort: SortOrder;
   private readonly watchlist: Set<string>;
-  private readonly flashing = new Map<string, number>();
   private active = '';
   private readonly tabsEl: HTMLElement;
   private readonly body: HTMLElement;
@@ -57,7 +50,7 @@ export class ScreenerPanel {
   constructor(el: HTMLElement, private readonly handlers: { onOpen(symbol: string): void }) {
     const view = load<{ tab?: ScreenerTab; sort?: SortOrder }>(VIEW_KEY, {});
     this.tab = TABS.some((t) => t.id === view.tab) ? view.tab! : 'all';
-    this.sort = view.sort ?? { key: 'score', desc: true };
+    this.sort = view.sort && SORT_KEYS.includes(view.sort.key) ? view.sort : DEFAULT_SORT;
     this.watchlist = new Set(load<string[]>(WATCHLIST_KEY, []));
 
     el.innerHTML = '';
@@ -84,11 +77,8 @@ export class ScreenerPanel {
   }
 
   setRows(rows: ScreenerRow[]): void {
-    const fresh = newSetupKeys(this.rows, rows);
-    if (this.rows.length) for (const s of fresh) this.flashing.set(s, Date.now() + FLASH_MS);
     this.rows = rows;
     this.render();
-    if (fresh.size) setTimeout(() => this.render(), FLASH_MS + 50);
   }
 
   setActive(symbol: string): void {
@@ -106,9 +96,8 @@ export class ScreenerPanel {
   private render(): void {
     this.tabsEl.innerHTML = '';
     for (const t of TABS) {
-      const count = visibleRows(this.rows, t.id, this.watchlist, this.sort).length;
       const b = document.createElement('button');
-      b.textContent = t.id === 'all' || t.id === 'watchlist' ? t.label : `${t.label} ${count}`;
+      b.textContent = t.id === 'all' ? `${t.label} ${this.rows.length}` : t.label;
       b.classList.toggle('active', t.id === this.tab);
       b.addEventListener('click', () => {
         this.tab = t.id;
@@ -124,6 +113,7 @@ export class ScreenerPanel {
       const th = document.createElement('th');
       th.textContent = c.label + (c.key && c.key === this.sort.key ? (this.sort.desc ? ' ↓' : ' ↑') : '');
       th.title = c.title;
+      if (c.num) th.classList.add('num');
       if (c.key) {
         const key = c.key;
         th.classList.add('sortable');
@@ -137,35 +127,35 @@ export class ScreenerPanel {
     }
     this.head.append(hr);
 
-    const now = Date.now();
     const rows = visibleRows(this.rows, this.tab, this.watchlist, this.sort);
     this.body.innerHTML = '';
     for (const r of rows) {
       const tr = document.createElement('tr');
       tr.dataset.symbol = r.symbol;
       tr.classList.toggle('active', r.symbol === this.active);
-      tr.classList.toggle('flash', (this.flashing.get(r.symbol) ?? 0) > now);
-      const star = this.watchlist.has(r.symbol) ? '★' : '☆';
-      const name = r.symbol.replace(/USDT$/, '');
-      if (r.status === 'loading') {
-        tr.innerHTML = `<td class="star">${star}</td><td>${name}</td><td colspan="5" class="muted">загрузка…</td>`;
-      } else {
-        const badges = r.setups.map((s) => `<span class="setup ${s.dir}">${setupBadge(s)}</span>`).join('');
-        tr.innerHTML = [
-          `<td class="star">${star}</td>`,
-          `<td>${name}</td>`,
-          `<td class="score${(r.score ?? 0) >= IN_PLAY ? ' hot' : ''}">${r.score === null ? '—' : Math.round(r.score)}</td>`,
-          `<td class="setups">${badges}</td>`,
-          `<td>${r.rvol15 === null ? '—' : r.rvol15.toFixed(1)}</td>`,
-          `<td class="${(r.chg1h ?? 0) >= 0 ? 'up' : 'down'}">${pct(r.chg1h)}</td>`,
-          `<td>${pct(r.oiChg1h)}</td>`,
-        ].join('');
+      const cells: [string, string?][] = [
+        [this.watchlist.has(r.symbol) ? '★' : '☆', 'star'],
+        [r.symbol.replace(/USDT$/, '')],
+        [fmtPct(r.changePct), `num ${r.changePct >= 0 ? 'up' : 'down'}`],
+        [fmtPct(r.volatilityPct, false), 'num'],
+        [fmtCompact(r.trades), 'num'],
+        [fmtCompact(r.quoteVolume), 'num muted'],
+      ];
+      for (const [text, cls] of cells) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (cls) td.className = cls;
+        tr.append(td);
       }
       this.body.append(tr);
     }
     if (!rows.length) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="7" class="muted empty">${this.rows.length ? 'нет монет' : 'загрузка списка…'}</td>`;
+      const td = document.createElement('td');
+      td.colSpan = COLUMNS.length;
+      td.className = 'muted empty';
+      td.textContent = this.rows.length ? 'нет монет' : 'загрузка списка…';
+      tr.append(td);
       this.body.append(tr);
     }
   }

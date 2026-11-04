@@ -25,7 +25,6 @@ export class ChartView {
   private bars: Candle[] = [];
   private tfMs = 60_000;
   private markup?: Markup;
-  private htfMarkup?: Markup;
   private layers: ReadonlySet<LayerId> = new Set();
   private drawables: Drawable[] = [];
 
@@ -89,9 +88,8 @@ export class ChartView {
   }
 
 
-  setMarkup(markup: Markup | undefined, htfMarkup: Markup | undefined): void {
+  setMarkup(markup: Markup | undefined): void {
     this.markup = markup;
-    this.htfMarkup = htfMarkup;
     this.redraw();
   }
 
@@ -103,7 +101,7 @@ export class ChartView {
   private redraw(): void {
     const last = this.bars[this.bars.length - 1];
     const ctx = { price: last?.close ?? 0, lastTime: last?.time ?? 0, tfMs: this.tfMs };
-    this.drawables = this.markup ? markupToDrawables(this.markup, this.htfMarkup, this.layers, ctx) : [];
+    this.drawables = this.markup ? markupToDrawables(this.markup, this.layers, ctx) : [];
     this.overlay.render(this.drawables);
   }
 

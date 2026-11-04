@@ -1,39 +1,27 @@
-import type { ScreenerRow, Setup } from '@sm/shared';
-import { newSetupKeys, setupBadge, visibleRows } from '../src/ui/screenerRows.ts';
+import type { ScreenerRow } from '@sm/shared';
+import { DEFAULT_SORT, fmtCompact, fmtPct, visibleRows } from '../src/ui/screenerRows.ts';
 
 function row(symbol: string, over: Partial<ScreenerRow> = {}): ScreenerRow {
-  return {
-    symbol, status: 'ready', score: 50, inPlay: false, price: 1, rvol15: 1, chg1h: 0, atrPct5m: 1,
-    oiChg15: 0, oiChg1h: 0, funding: 0, level: null, setups: [], ...over,
-  };
+  return { symbol, price: 1, quoteVolume: 200e6, changePct: 0, volatilityPct: 5, trades: 1000, ...over };
 }
-const SQ: Setup = { kind: 'squeeze', tf: '15m', dir: 'bull', price: 1, time: 1 };
-const BY_SCORE = { key: 'score' as const, desc: true };
 
-test('in-play tab shows score >= 70 only', () => {
-  const rows = [row('A', { score: 80, inPlay: true }), row('B', { score: 60 })];
-  expect(visibleRows(rows, 'inPlay', new Set(), BY_SCORE).map((r) => r.symbol)).toEqual(['A']);
-});
-
-test('setups tab shows rows with setups', () => {
-  const rows = [row('A'), row('B', { setups: [SQ] })];
-  expect(visibleRows(rows, 'setups', new Set(), BY_SCORE).map((r) => r.symbol)).toEqual(['B']);
+test('default sort: 24h turnover, biggest first', () => {
+  const rows = [row('A', { quoteVolume: 160e6 }), row('B', { quoteVolume: 900e6 }), row('C', { quoteVolume: 300e6 })];
+  expect(visibleRows(rows, 'all', new Set(), DEFAULT_SORT).map((r) => r.symbol)).toEqual(['B', 'C', 'A']);
 });
 
 test('watchlist tab shows starred symbols', () => {
   const rows = [row('A'), row('B')];
-  expect(visibleRows(rows, 'watchlist', new Set(['B']), BY_SCORE).map((r) => r.symbol)).toEqual(['B']);
+  expect(visibleRows(rows, 'watchlist', new Set(['B']), DEFAULT_SORT).map((r) => r.symbol)).toEqual(['B']);
 });
 
-test('rows with setups come first', () => {
-  const rows = [row('A', { score: 90 }), row('B', { score: 10, setups: [SQ] })];
-  expect(visibleRows(rows, 'all', new Set(), BY_SCORE).map((r) => r.symbol)).toEqual(['B', 'A']);
-});
-
-test('sorts by key and keeps loading rows last', () => {
-  const rows = [row('A', { rvol15: 1 }), row('L', { status: 'loading', score: null, rvol15: null }), row('B', { rvol15: 3 })];
-  expect(visibleRows(rows, 'all', new Set(), { key: 'rvol15', desc: true }).map((r) => r.symbol)).toEqual(['B', 'A', 'L']);
-  expect(visibleRows(rows, 'all', new Set(), { key: 'rvol15', desc: false }).map((r) => r.symbol)).toEqual(['A', 'B', 'L']);
+test('sorts by each column both ways', () => {
+  const rows = [row('A', { changePct: -2, volatilityPct: 9, trades: 10 }), row('B', { changePct: 5, volatilityPct: 3, trades: 30 })];
+  const by = (key: 'changePct' | 'volatilityPct' | 'trades', desc: boolean) =>
+    visibleRows(rows, 'all', new Set(), { key, desc }).map((r) => r.symbol);
+  expect(by('changePct', true)).toEqual(['B', 'A']);
+  expect(by('volatilityPct', true)).toEqual(['A', 'B']);
+  expect(by('trades', false)).toEqual(['A', 'B']);
 });
 
 test('sorts by symbol ascending', () => {
@@ -41,18 +29,20 @@ test('sorts by symbol ascending', () => {
   expect(visibleRows(rows, 'all', new Set(), { key: 'symbol', desc: false }).map((r) => r.symbol)).toEqual(['BTCUSDT', 'ETHUSDT']);
 });
 
-test('setup badges', () => {
-  expect(setupBadge(SQ)).toBe('△15m');
-  expect(setupBadge({ ...SQ, dir: 'bear', tf: '1h' })).toBe('▽1h');
-  expect(setupBadge({ ...SQ, kind: 'breakout' })).toBe('⇑15m');
-  expect(setupBadge({ ...SQ, kind: 'breakout', dir: 'bear' })).toBe('⇓15m');
-  expect(setupBadge({ ...SQ, kind: 'break', grade: 'A' })).toBe('▲A 15m');
-  expect(setupBadge({ ...SQ, kind: 'break', dir: 'bear', grade: 'B', tf: '1h' })).toBe('▼B 1h');
+test('does not mutate the input', () => {
+  const rows = [row('B'), row('A')];
+  visibleRows(rows, 'all', new Set(), { key: 'symbol', desc: false });
+  expect(rows.map((r) => r.symbol)).toEqual(['B', 'A']);
 });
 
-test('newSetupKeys lists setups not seen before', () => {
-  const before = [row('A', { setups: [SQ] })];
-  const after = [row('A', { setups: [SQ, { ...SQ, kind: 'break', grade: 'A' }] }), row('B', { setups: [SQ] })];
-  expect(newSetupKeys(before, after)).toEqual(new Set(['A', 'B']));
-  expect(newSetupKeys(after, after)).toEqual(new Set());
+test('formats percents and compact numbers', () => {
+  expect(fmtPct(2.456)).toBe('+2.5%');
+  expect(fmtPct(-1.2)).toBe('−1.2%');
+  expect(fmtPct(0)).toBe('0.0%');
+  expect(fmtPct(7.25, false)).toBe('7.3%');
+  expect(fmtCompact(950)).toBe('950');
+  expect(fmtCompact(12_345)).toBe('12.3K');
+  expect(fmtCompact(4_560_000)).toBe('4.6M');
+  expect(fmtCompact(152_000_000)).toBe('152M');
+  expect(fmtCompact(1_234_000_000)).toBe('1.2B');
 });

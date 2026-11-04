@@ -4,7 +4,6 @@ import { mergeBar } from './bars.ts';
 export interface ChartData {
   candles: Candle[];
   markup?: Markup;
-  htfMarkup?: Markup;
 }
 
 export interface ChartControllerDeps {
@@ -12,7 +11,7 @@ export interface ChartControllerDeps {
   view: {
     setData(candles: Candle[]): void;
     update(bar: Candle): void;
-    setMarkup(markup: Markup | undefined, htfMarkup: Markup | undefined): void;
+    setMarkup(markup: Markup | undefined): void;
   };
   subscribe: (symbol: string, tf: Timeframe, htf?: Timeframe) => void;
 }
@@ -55,7 +54,7 @@ export class ChartController {
     this.loaded = true;
     this.lastShown = { symbol, tf };
     this.deps.view.setData(data.candles);
-    this.deps.view.setMarkup(data.markup, data.htfMarkup);
+    this.deps.view.setMarkup(data.markup);
     return true;
   }
 
@@ -68,7 +67,7 @@ export class ChartController {
   }
 
   onMarkup(msg: ServerMsg & { type: 'markup' }): void {
-    if (this.isCurrent(msg)) this.deps.view.setMarkup(msg.markup, msg.htfMarkup);
+    if (this.isCurrent(msg)) this.deps.view.setMarkup(msg.markup);
   }
 
   private isCurrent(msg: { symbol: string; tf: Timeframe }): boolean {

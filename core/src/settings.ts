@@ -1,14 +1,10 @@
 import type { BreakoutLevelOpts } from './breakoutLevels.ts';
-import type { BreakSignalOpts } from './structureBreak.ts';
 
 export interface AnalysisSettings {
   atrPeriod: number;
   swingExternal: number;
   swingInternal: number;
   breakBy: 'close' | 'wick';
-  obZone: 'wick' | 'body';
-  obMaxPerSide: number;
-  fvgMinAtr: number;
   eqTolAtr: number;
   levels: {
     lookback: number;
@@ -23,7 +19,6 @@ export interface AnalysisSettings {
     falseBreakBars: number;
   };
   breakoutLevels: BreakoutLevelOpts;
-  breakSignal: BreakSignalOpts;
   /** Swing size used to spot squeezes (finer than the internal structure so triangles show sooner). */
   squeezeSwingN: number;
   /** Expected pullback zone as retracement ratios of the impulse. */
@@ -39,9 +34,6 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   swingExternal: 10,
   swingInternal: 3,
   breakBy: 'close',
-  obZone: 'wick',
-  obMaxPerSide: 5,
-  fvgMinAtr: 0.1,
   eqTolAtr: 0.1,
   levels: {
     lookback: 300,
@@ -59,10 +51,6 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
     lookback: 300, tolAtr: 0.25, minTouches: 3,
     squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20, squeezeMinTouches: 3,
     maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
-  },
-  breakSignal: {
-    swingN: 3, sweepLookback: 100, displacementBodyAtr: 1.2, volumeRatio: 1.5,
-    stopBufferAtr: 0.2, minRR: 2, maxAgeBars: 20, entryMinFvgAtr: 0.1,
   },
   squeezeSwingN: 2,
   fibCorrection: [0.382, 0.618],

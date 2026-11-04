@@ -89,23 +89,20 @@ test('status follows stream and rate limit', () => {
 test('returns markup with candles', async () => {
   const { app } = setup();
   const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' })).json();
-  expect(Object.keys(body.markup).sort()).toEqual(['breaks', 'fib', 'fvgs', 'levels', 'liquidity', 'orderBlocks', 'signal', 'swings']);
-  expect(body.htfMarkup).toBeUndefined();
+  expect(Object.keys(body.markup).sort()).toEqual(['fib', 'levels', 'liquidity', 'swings']);
 });
 
-test('returns htf markup when htf is higher', async () => {
+test('loads the htf when it is higher (for HTF levels)', async () => {
   const { app, rest } = setupWithRest();
   const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=5m&htf=1h' })).json();
   expect(body.htf).toBe('1h');
-  expect(body.htfMarkup).toBeDefined();
   expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '1h', '1d']);
 });
 
 test('skips htf when not higher', async () => {
   const { app, rest } = setupWithRest();
   for (const htf of ['15m', '1h']) {
-    const body = (await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=1h&htf=${htf}` })).json();
-    expect(body.htfMarkup).toBeUndefined();
+    await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=1h&htf=${htf}` });
   }
   expect(rest.fetchKlines.mock.calls.map((c) => c[1]).filter((tf) => tf !== '1d').every((tf) => tf === '1h')).toBe(true);
 });
@@ -145,7 +142,6 @@ test('pushes markup on closed bar only', async () => {
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'markup')).toHaveLength(1));
   const markup = msgs.find((m) => m.type === 'markup')!;
   expect(markup).toMatchObject({ symbol: 'BTCUSDT', tf: '5m' });
-  expect((markup as { htfMarkup?: unknown }).htfMarkup).toBeDefined();
 
   stream.emit('kline', { symbol: 'BTCUSDT', tf: '1h', candle: bar(3_600_000) });
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'markup')).toHaveLength(2));
@@ -231,8 +227,7 @@ class FakeScreener extends EventEmitter {
 }
 function screenerRow(symbol: string): ScreenerRow {
   return {
-    symbol, status: 'ready', score: 80, inPlay: true, price: 1, rvol15: 2, chg1h: 0.01, atrPct5m: 0.5,
-    oiChg15: 0, oiChg1h: 0, funding: 0, level: null, setups: [],
+    symbol, price: 1, quoteVolume: 200e6, changePct: 1.5, volatilityPct: 4, trades: 1000,
   };
 }
 function setupScreener() {

@@ -1,16 +1,13 @@
-import type { BreakSignal, FibGrid, Level, LiquidityPool, Markup, Zone } from '@sm/shared';
+import type { FibGrid, Level, LiquidityPool, Markup } from '@sm/shared';
 import { DEFAULT_LAYERS, LAYERS, hitTest, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
 
 const CTX = { price: 100, lastTime: 10_000, tfMs: 100 };
 const NONE = new Set<LayerId>();
 
-const empty = (): Markup => ({ swings: [], breaks: [], orderBlocks: [], fvgs: [], liquidity: [], levels: [], fib: null });
+const empty = (): Markup => ({ swings: [], liquidity: [], levels: [], fib: null });
 const level = (over: Partial<Level> = {}): Level => ({
   price: 110, side: 'resistance', touches: 4, strength: 8, firstTime: 0, lastTouchTime: 500, compression: false,
   tags: ['×4'], ...over,
-});
-const ob = (over: Partial<Zone> = {}): Zone => ({
-  kind: 'OB', dir: 'bear', top: 120, bottom: 115, startTime: 1000, status: 'active', ...over,
 });
 const pool = (over: Partial<LiquidityPool> = {}): LiquidityPool => ({
   kind: 'EQH', price: 105, times: [100, 200], status: 'open', ...over,
@@ -20,40 +17,14 @@ const fib = (over: Partial<FibGrid> = {}): FibGrid => ({
   levels: [0.236, 0.382, 0.5, 0.618, 0.705, 0.786].map((ratio) => ({ ratio, price: 200 - 100 * ratio })),
   ote: [138, 121], equilibrium: 150, correction: { top: 161.8, bottom: 138.2 }, ...over,
 });
-const draw = (m: Markup, layers: ReadonlySet<LayerId> = NONE, htf?: Markup) => markupToDrawables(m, htf, layers, CTX);
+const draw = (m: Markup, layers: ReadonlySet<LayerId> = NONE) => markupToDrawables(m, layers, CTX);
 const of = <K extends Drawable['kind']>(d: Drawable[], kind: K) => d.filter((x): x is Extract<Drawable, { kind: K }> => x.kind === kind);
 
 const FIB = new Set<LayerId>(['fib']);
 
-test('Fibonacci, structure break, OB and FVG are toggles; Fibonacci and the break signal are on by default', () => {
-  expect(LAYERS.map((l) => l.id)).toEqual(['fib', 'signal', 'ob', 'fvg']);
-  expect([...DEFAULT_LAYERS]).toEqual(['fib', 'signal']);
-});
-
-const SIGNAL: BreakSignal = {
-  dir: 'bull', grade: 'A', status: 'waiting', breakTime: 7000, breakPrice: 17.5,
-  sweep: { time: 6000, price: 14.8 }, entry: { kind: 'FVG', top: 18.3, bottom: 17.4, startTime: 7000 },
-  stop: 14.6, tp1: 26, tp2: 30, rr1: 2.508, rr2: 3.738, reasons: ['снятие ликвидности', 'импульс 2.4 ATR', 'FVG'],
-};
-
-test('structure-break signal: badge, entry zone and short SL/TP lines at the right edge', () => {
-  const out = draw({ ...empty(), signal: SIGNAL }, new Set<LayerId>(['signal']));
-  expect(of(out, 'marker')).toEqual([expect.objectContaining({ time: 7000, position: 'below', text: '▲ Слом · A' })]);
-  const [zone] = of(out, 'rect');
-  expect(zone).toMatchObject({ t1: 7000, t2: null, top: 18.3, bottom: 17.4, label: 'вход FVG' });
-  expect(zone.tooltip).toContain('снятие ликвидности');
-  const lines = of(out, 'segment');
-  expect(lines.map((l) => l.label)).toEqual(['SL 14.6', 'TP1 26 · 1:2.5', 'TP2 30 · 1:3.7']);
-  expect(lines.every((l) => l.t1 === CTX.lastTime - 12 * CTX.tfMs && l.t2 === null)).toBe(true);
-});
-
-test('bearish signal badge points down above the candle', () => {
-  const out = draw({ ...empty(), signal: { ...SIGNAL, dir: 'bear', grade: 'B' } }, new Set<LayerId>(['signal']));
-  expect(of(out, 'marker')[0]).toMatchObject({ position: 'above', text: '▼ Слом · B' });
-});
-
-test('structure-break signal hidden when its toggle is off', () => {
-  expect(draw({ ...empty(), signal: SIGNAL }, NONE)).toEqual([]);
+test('Fibonacci is the only toggle and is on by default', () => {
+  expect(LAYERS.map((l) => l.id)).toEqual(['fib']);
+  expect([...DEFAULT_LAYERS]).toEqual(['fib']);
 });
 
 test('Fibonacci is hidden when its toggle is off', () => {
@@ -128,21 +99,6 @@ test('resting liquidity near price: short $$ ticks, skipped where a level alread
   const ticks = of(draw(m), 'segment').filter((s) => s.label === '$$');
   expect(ticks.map((t) => t.price).sort((a, b) => a - b)).toEqual([95, 105, 109]);
   expect(ticks.every((t) => t.t1 === CTX.lastTime - 15 * CTX.tfMs && t.t2 === null)).toBe(true);
-});
-
-test('reversal zones: nearest unbroken HTF order block above and below price', () => {
-  const htf = { ...empty(), orderBlocks: [
-    ob({ top: 120, bottom: 115 }), ob({ top: 130, bottom: 125, startTime: 2000 }),
-    ob({ dir: 'bull', top: 92, bottom: 90, startTime: 3000 }),
-  ] };
-  const rects = of(draw(empty(), NONE, htf), 'rect');
-  expect(rects.map((r) => [r.bottom, r.top, r.label])).toEqual([[115, 120, 'разворот'], [90, 92, 'разворот']]);
-});
-
-test('order blocks and FVG only when toggled', () => {
-  const m = { ...empty(), orderBlocks: [ob({ top: 50, bottom: 40 })], fvgs: [{ ...ob({ top: 60, bottom: 55 }), kind: 'FVG' as const }] };
-  expect(of(draw(m), 'rect').filter((r) => r.label !== 'разворот')).toEqual([]);
-  expect(of(draw(m, new Set<LayerId>(['ob', 'fvg'])), 'rect').filter((r) => r.label !== 'разворот')).toHaveLength(2);
 });
 
 const RECT: Drawable = { kind: 'rect', t1: 100, t2: 200, top: 10, bottom: 5, color: 'x', tooltip: 'rect' };
