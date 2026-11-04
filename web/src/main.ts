@@ -4,6 +4,7 @@ import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
 import { loadLayerState, renderLayerControls } from './ui/layers.ts';
+import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
 import './styles.css';
@@ -47,13 +48,42 @@ const target = () => controller.requested ?? state;
 const header = new Header(headerEl, {
   onSymbol: (symbol) => open(symbol, target().tf),
   onTimeframe: (tf) => open(target().symbol, tf),
+  onGrid: () => showGrid(),
 });
+
+// Two screens: the grid of mini charts (start) and the chart with the coin table.
+const bodyEl = document.getElementById('body')!;
+const grid = new GridView(document.getElementById('grid')!, {
+  send: (pairs) => socket.send({ type: 'subscribeMinis', pairs }),
+  onExpand: (symbol, tf) => showChart(symbol, tf),
+});
+let screen: 'grid' | 'chart' = 'grid';
+
+function showGrid(): void {
+  screen = 'grid';
+  socket.send({ type: 'unsubscribeChart' });
+  headerEl.hidden = true;
+  bodyEl.hidden = true;
+  document.body.classList.remove('show-list');
+  grid.show();
+}
+
+function showChart(symbol: string, tf: Timeframe): void {
+  screen = 'chart';
+  grid.hide();
+  headerEl.hidden = false;
+  bodyEl.hidden = false;
+  void open(symbol, tf);
+}
 renderLayerControls(headerEl, layerState, (s) => view.setLayers(s.layers));
 
 const screener = new ScreenerPanel(document.getElementById('screener')!, {
   onOpen: (symbol) => void open(symbol, target().tf),
 });
-void fetchScreener().then((rows) => screener.setRows(rows));
+void fetchScreener().then((rows) => {
+  screener.setRows(rows);
+  grid.setRows(rows);
+});
 
 // On narrow screens the list is hidden behind a toggle.
 const listToggle = document.createElement('button');
@@ -81,18 +111,32 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
 }
 
 socket.onMessage((msg) => {
-  if (msg.type === 'screener') screener.setRows(msg.rows);
-  else if (msg.type === 'bar') controller.onBar(msg);
-  else if (msg.type === 'markup') controller.onMarkup(msg);
+  if (msg.type === 'screener') {
+    screener.setRows(msg.rows);
+    grid.setRows(msg.rows);
+  } else if (msg.type === 'bar') {
+    if (screen === 'grid') grid.onBar(msg);
+    else controller.onBar(msg);
+  } else if (msg.type === 'markup') controller.onMarkup(msg);
   else if (msg.type === 'reset') {
+    if (screen === 'grid') return grid.onReset(msg.symbol, msg.tf);
     const t = target();
     if (msg.symbol === t.symbol && msg.tf === t.tf) void open(t.symbol, t.tf);
+  } else if (msg.type === 'status') {
+    header.setStatus(msg.status);
+    grid.setStatus(msg.status);
   }
-  else if (msg.type === 'status') header.setStatus(msg.status);
 });
-socket.onDisconnect(() => header.setStatus('server_down'));
-// Bars and markup may have been missed while disconnected: reload the chart.
-socket.onReconnect(() => void open(target().symbol, target().tf));
+socket.onDisconnect(() => {
+  header.setStatus('server_down');
+  grid.setStatus('server_down');
+});
+// Bars and markup may have been missed while disconnected: reload what is on screen.
+socket.onReconnect(() => {
+  if (screen === 'grid') grid.reloadVisible();
+  else void open(target().symbol, target().tf);
+});
 
 header.setStatus('reconnecting');
-void open(state.symbol, state.tf);
+grid.setStatus('reconnecting');
+header.show(state.symbol, state.tf);

@@ -11,6 +11,8 @@ const STATUS_TEXT: Record<ConnStatus | 'server_down', string> = {
 export interface HeaderHandlers {
   onSymbol(symbol: string): void;
   onTimeframe(tf: Timeframe): void;
+  /** Back to the grid of mini charts. */
+  onGrid(): void;
 }
 
 /** Symbol input, timeframe buttons and connection indicator. */
@@ -22,6 +24,12 @@ export class Header {
 
   constructor(el: HTMLElement, handlers: HeaderHandlers) {
     el.innerHTML = '';
+    const back = document.createElement('button');
+    back.className = 'back-to-grid';
+    back.textContent = '← Сетка';
+    back.title = 'Вернуться к сетке графиков';
+    back.addEventListener('click', () => handlers.onGrid());
+    el.append(back);
     this.symbolInput = document.createElement('input');
     this.symbolInput.className = 'symbol';
     this.symbolInput.spellcheck = false;

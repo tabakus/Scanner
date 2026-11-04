@@ -141,12 +141,12 @@ html, body {
 
 /* ---- Grid of mini charts ---- */
 #grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#grid[hidden], #body[hidden] { display: none; }
+#grid[hidden], #body[hidden], #header[hidden] { display: none; }
 .grid-bar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
 }
-.grid-bar .group { display: flex; gap: 2px; }
+.grid-bar .group { display: flex; flex-wrap: wrap; gap: 2px; }
 .grid-bar button, .grid-card button {
   background: transparent; color: var(--muted); border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; font: inherit;
 }
