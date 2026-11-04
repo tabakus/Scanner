@@ -1,0 +1,81 @@
+import type { MiniPair } from '@sm/shared';
+import { MiniSubscriptions } from '../src/grid/miniSubscriptions.ts';
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+const p = (symbol: string, tf: MiniPair['tf'] = '5m'): MiniPair => ({ symbol, tf });
+const keys = (pairs: MiniPair[]) => pairs.map((x) => `${x.symbol}:${x.tf}`).sort();
+
+function make() {
+  const send = vi.fn<(pairs: MiniPair[]) => void>();
+  return { send, subs: new MiniSubscriptions(send) };
+}
+
+test('debounces sends to one per 300 ms', async () => {
+  const { send, subs } = make();
+  subs.setVisible('A', p('AUSDT'), true);
+  subs.setVisible('B', p('BUSDT'), true);
+  subs.setVisible('C', p('CUSDT'), true);
+  await vi.advanceTimersByTimeAsync(299);
+  expect(send).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(keys(send.mock.calls[0][0])).toEqual(['AUSDT:5m', 'BUSDT:5m', 'CUSDT:5m']);
+});
+
+test('keeps a hidden card for 60 s', async () => {
+  const { send, subs } = make();
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  subs.setVisible('A', p('AUSDT'), false);
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(keys(subs.pairs())).toEqual(['AUSDT:5m']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(subs.pairs()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(send.mock.calls.at(-1)![0]).toEqual([]);
+});
+
+test('re-showing within 60 s does not resend', async () => {
+  const { send, subs } = make();
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(300);
+  subs.setVisible('A', p('AUSDT'), false);
+  await vi.advanceTimersByTimeAsync(10_000);
+  subs.setVisible('A', p('AUSDT'), true);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(keys(subs.pairs())).toEqual(['AUSDT:5m']);
+});
+
+test("changing a card's timeframe replaces its pair at once", async () => {
+  const { send, subs } = make();
+  subs.setVisible('A', p('AUSDT', '5m'), true);
+  subs.setVisible('A', p('AUSDT', '1h'), true);
+  expect(keys(subs.pairs())).toEqual(['AUSDT:1h']);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(keys(send.mock.calls[0][0])).toEqual(['AUSDT:1h']);
+});
+
+test('remove and clear drop pairs without delay', async () => {
+  const { send, subs } = make();
+  subs.setVisible('A', p('AUSDT'), true);
+  subs.setVisible('B', p('BUSDT'), true);
+  subs.remove('A');
+  expect(keys(subs.pairs())).toEqual(['BUSDT:5m']);
+  subs.clear();
+  expect(subs.pairs()).toEqual([]);
+  expect(send).toHaveBeenLastCalledWith([]);
+});
+
+test('caps at 24 pairs, visible ones first', async () => {
+  const { send, subs } = make();
+  subs.setVisible('H', p('HIDDENUSDT'), true);
+  subs.setVisible('H', p('HIDDENUSDT'), false);
+  for (let i = 0; i < 30; i++) subs.setVisible(`K${i}`, p(`K${i}USDT`), true);
+  await vi.advanceTimersByTimeAsync(300);
+  const sent = send.mock.calls.at(-1)![0];
+  expect(sent).toHaveLength(24);
+  expect(sent.some((x) => x.symbol === 'HIDDENUSDT')).toBe(false);
+});
