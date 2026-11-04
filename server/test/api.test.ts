@@ -274,3 +274,111 @@ test('throttles screener broadcasts to one per 2 s', async () => {
   ws.terminate();
   await app.close();
 });
+
+// ---- mini charts (grid) ----
+
+function setupMinis(symbols: string[] = ['BTCUSDT', 'ETHUSDT']) {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000), bar(120_000)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const app = buildApi({ feed, status, symbols: () => new Set(symbols) });
+  const connect = async () => {
+    await app.ready();
+    const msgs: ServerMsg[] = [];
+    const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+    return { ws, msgs };
+  };
+  return { app, stream, rest, connect };
+}
+
+test('candles endpoint returns the last limit candles', async () => {
+  const { app } = setupMinis();
+  const res = await app.inject({ url: '/api/candles?symbol=BTCUSDT&tf=5m&limit=2' });
+  expect(res.statusCode).toBe(200);
+  const body = res.json();
+  expect(body).toMatchObject({ symbol: 'BTCUSDT', tf: '5m' });
+  expect(body.candles.map((c: Candle) => c.time)).toEqual([60_000, 120_000]);
+  expect(body.markup).toBeUndefined();
+});
+
+test('candles endpoint defaults to 300 and caps at 1500', async () => {
+  const { app, rest } = setupMinis();
+  rest.fetchKlines.mockImplementation(async () => Array.from({ length: 1600 }, (_, i) => bar(i * 60_000)));
+  expect((await app.inject({ url: '/api/candles?symbol=BTCUSDT&tf=1m' })).json().candles).toHaveLength(300);
+  const big = await app.inject({ url: '/api/candles?symbol=BTCUSDT&tf=1m&limit=99999' });
+  expect(big.statusCode).toBe(200);
+  expect(big.json().candles.length).toBeLessThanOrEqual(1500);
+});
+
+test('candles endpoint rejects unknown symbol or timeframe', async () => {
+  const { app } = setupMinis();
+  expect((await app.inject({ url: '/api/candles?symbol=NOPEUSDT&tf=1m' })).statusCode).toBe(400);
+  expect((await app.inject({ url: '/api/candles?symbol=BTCUSDT&tf=2h' })).statusCode).toBe(400);
+});
+
+test('subscribeMinis subscribes new pairs and streams their bars', async () => {
+  const { app, stream, connect } = setupMinis();
+  const { ws, msgs } = await connect();
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }, { symbol: 'ETHUSDT', tf: '1m' }] }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
+  stream.emit('kline', { symbol: 'ETHUSDT', tf: '1m', candle: bar(180_000) });
+  await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'bar', symbol: 'ETHUSDT', tf: '1m', candle: bar(180_000) }));
+  expect(msgs.some((m) => m.type === 'markup')).toBe(false);
+  ws.terminate();
+  await app.close();
+});
+
+test('replacing the minis set releases pairs that left', async () => {
+  const { app, stream, connect } = setupMinis();
+  const { ws } = await connect();
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }, { symbol: 'ETHUSDT', tf: '1m' }] }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'ETHUSDT', tf: '1m' }] }));
+  await vi.waitFor(() => expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_5m']));
+  expect(stream.unsubscribe).toHaveBeenCalledTimes(1);
+  ws.terminate();
+  await app.close();
+});
+
+test('minis are capped at 24 pairs and unknown ones ignored', async () => {
+  const symbols = Array.from({ length: 30 }, (_, i) => `C${i}USDT`);
+  const { app, stream, connect } = setupMinis(symbols);
+  const { ws } = await connect();
+  const pairs = [{ symbol: 'NOPEUSDT', tf: '1m' }, { symbol: 'C0USDT', tf: '2h' }, ...symbols.map((symbol) => ({ symbol, tf: '1m' }))];
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(24));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(stream.subscribe).toHaveBeenCalledTimes(24);
+  ws.terminate();
+  await app.close();
+});
+
+test('closing the socket releases minis but not another socket\'s chart', async () => {
+  const { app, stream, connect } = setupMinis();
+  const a = await connect();
+  a.ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalled());
+  const b = await connect();
+  b.ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }] }));
+  await new Promise((r) => setTimeout(r, 50));
+  b.ws.terminate();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(stream.unsubscribe).not.toHaveBeenCalledWith(['btcusdt@kline_5m']);
+  a.ws.terminate();
+  await vi.waitFor(() => expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_5m']));
+  await app.close();
+});
+
+test('duplicate pairs in one minis set take one reference', async () => {
+  const { app, stream, connect } = setupMinis();
+  const { ws } = await connect();
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [{ symbol: 'BTCUSDT', tf: '5m' }, { symbol: 'btcusdt', tf: '5m' }] }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(1));
+  ws.send(JSON.stringify({ type: 'subscribeMinis', pairs: [] }));
+  await vi.waitFor(() => expect(stream.unsubscribe).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(stream.unsubscribe).toHaveBeenCalledTimes(1);
+  ws.terminate();
+  await app.close();
+});

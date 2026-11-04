@@ -16,6 +16,11 @@ import type { StatusTracker } from './status.ts';
 
 /** Screener rows go to each browser at most this often. */
 const SCREENER_THROTTLE_MS = 2000;
+/** `/api/candles` limit: default and maximum. */
+const DEFAULT_CANDLES = 300;
+const MAX_CANDLES = 1500;
+/** Grid cards one browser may stream at once. */
+const MAX_MINIS = 24;
 
 export interface ApiDeps {
   feed: ChartFeed;
@@ -90,6 +95,17 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
     }
   });
 
+  // History of one grid card: candles only, no HTF, daily candles or markup.
+  app.get('/api/candles', async (req, reply) => {
+    const q = req.query as { symbol?: string; tf?: string; limit?: string };
+    const k = parse(q.symbol, q.tf, undefined);
+    if (typeof k === 'string') return reply.code(400).send({ error: k });
+    const limit = Math.min(MAX_CANDLES, Math.max(1, Math.floor(Number(q.limit)) || DEFAULT_CANDLES));
+    const candles = await feed.load(k.symbol, k.tf);
+    feed.release(k.symbol, k.tf);
+    return { symbol: k.symbol, tf: k.tf, candles: candles.slice(-limit) };
+  });
+
   app.get('/api/screener', async () => ({ rows: deps.screener?.rows ?? [] }));
 
   app.register(async (scope) => {
@@ -99,17 +115,47 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
       /** Settles when `current` has taken all its feed references (or failed to). */
       let ready: Promise<boolean> = Promise.resolve(false);
 
+      /** Grid cards on screen, by `symbol:tf`, and whether each one's feed reference was taken. */
+      const minis = new Map<string, Promise<boolean>>();
+      const miniKey = (symbol: string, tf: Timeframe) => `${symbol}:${tf}`;
+
       const onBar = (e: KlineEvent) => {
         const k = current;
-        if (!k || e.symbol !== k.symbol) return;
-        if (e.tf === k.tf) send({ type: 'bar', symbol: e.symbol, tf: e.tf, candle: e.candle });
-        if (e.candle.closed && pairsOf(k).includes(e.tf)) {
+        const chartBar = !!k && e.symbol === k.symbol && e.tf === k.tf;
+        if (chartBar || minis.has(miniKey(e.symbol, e.tf))) send({ type: 'bar', symbol: e.symbol, tf: e.tf, candle: e.candle });
+        if (k && e.symbol === k.symbol && e.candle.closed && pairsOf(k).includes(e.tf)) {
           send({ type: 'markup', symbol: k.symbol, tf: k.tf, ...markupOf(k) });
         }
       };
       const onReset = (symbol: string, tf: Timeframe) => {
         const k = current;
         if (k && symbol === k.symbol && pairsOf(k).includes(tf)) send({ type: 'reset', symbol, tf: k.tf });
+        else if (minis.has(miniKey(symbol, tf))) send({ type: 'reset', symbol, tf });
+      };
+      /** Replaces the grid set: takes feed references for new pairs, releases those that left. */
+      const setMinis = (raw: unknown) => {
+        const next = new Map<string, { symbol: string; tf: Timeframe }>();
+        for (const p of Array.isArray(raw) ? raw : []) {
+          if (next.size >= MAX_MINIS) break;
+          const k = parse(p?.symbol, p?.tf, undefined);
+          if (typeof k !== 'string') next.set(miniKey(k.symbol, k.tf), k);
+        }
+        for (const [key, ready] of minis) {
+          if (next.has(key)) continue;
+          minis.delete(key);
+          const [symbol, tf] = key.split(':') as [string, Timeframe];
+          void ready.then((loaded) => loaded && feed.release(symbol, tf));
+        }
+        for (const [key, p] of next) {
+          if (minis.has(key)) continue;
+          minis.set(key, feed.load(p.symbol, p.tf).then(
+            () => true,
+            (err) => {
+              app.log.warn({ err, ...p }, 'mini chart subscribe failed');
+              return false;
+            },
+          ));
+        }
       };
       const onStatus = (status: ConnStatus) => send({ type: 'status', status });
       /** Releases the current chart once its load settles, so refs taken mid-load are not leaked. */
@@ -155,6 +201,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
           return;
         }
         if (msg.type === 'unsubscribeChart') return unsubscribe();
+        if (msg.type === 'subscribeMinis') return setMinis(msg.pairs);
         if (msg.type !== 'subscribeChart') return;
         const k = parse(msg.symbol, msg.tf, msg.htf);
         if (typeof k === 'string') return;
@@ -172,6 +219,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
 
       socket.on('close', () => {
         unsubscribe();
+        setMinis([]);
         if (screenerTimer) clearTimeout(screenerTimer);
         deps.screener?.off('update', onScreener);
         feed.off('bar', onBar);

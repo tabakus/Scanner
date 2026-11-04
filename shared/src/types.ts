@@ -25,7 +25,15 @@ export type ServerMsg =
   /** The coin list, sent on connect and at most every 2 s after. */
   | { type: 'screener'; rows: ScreenerRow[] };
 
+/** A mini chart of the grid: one symbol on one timeframe. */
+export interface MiniPair {
+  symbol: string;
+  tf: Timeframe;
+}
+
 /** Browser → server. */
 export type ClientMsg =
   | { type: 'subscribeChart'; symbol: string; tf: Timeframe; htf?: Timeframe }
-  | { type: 'unsubscribeChart' };
+  | { type: 'unsubscribeChart' }
+  /** The full set of grid cards on screen (replaces the previous set). */
+  | { type: 'subscribeMinis'; pairs: MiniPair[] };
