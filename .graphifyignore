@@ -1,0 +1,7 @@
+# graphify: skip market-data fixtures, build output and deps
+core/test/fixtures/
+node_modules/
+graphify-out/
+logs/
+server/logs/
+.superpowers/

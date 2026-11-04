@@ -5,3 +5,4 @@ logs/
 .superpowers/
 *.log
 
+graphify-out/
