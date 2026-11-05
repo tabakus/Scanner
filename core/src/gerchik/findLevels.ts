@@ -1,0 +1,197 @@
+import type { Candle, Level, LevelKind, Timeframe } from '@sm/shared';
+import { atr } from '../atr.ts';
+import { breakAway, findKeyPoints } from './keyPoints.ts';
+import { scanLevel, tolOf, type LevelEvents } from './levelEvents.ts';
+
+export interface GerchikOpts {
+  /** Touch tolerance, percent of the price. */
+  tolPct: number;
+  /** Key points are fractals of this many candles on each side. */
+  fractalN: number;
+  /** A key point the price left by this many ATR is a trend reversal. */
+  breakAwayAtr: number;
+  /** A candle at least this many ATR tall is paranormal. */
+  paranormalAtr: number;
+  /** Near touch: stopped short of the level by less than this × tolerance. */
+  nearMult: number;
+  atrPeriod: number;
+}
+
+/** Strength base of each kind; also the order of preference when several kinds share a price. */
+const BASE: Record<LevelKind, number> = { излом: 4, исторический: 3, зеркальный: 3, лимитный: 3, паранормальный: 2 };
+const KIND_ORDER = Object.keys(BASE) as LevelKind[];
+
+interface Candidate {
+  price: number;
+  side: Level['side'];
+  /** Candle that formed the level. */
+  index: number;
+  kinds: Set<LevelKind>;
+  newExtreme: boolean;
+}
+
+/** Price round to two significant digits, or to a half or a quarter of that step, within `tol`. */
+export function isRound(price: number, tol: number): boolean {
+  if (!(price > 0)) return false;
+  const step = 10 ** (Math.floor(Math.log10(price)) - 1);
+  return [step, step / 2, step / 4].some((d) => Math.abs(price - Math.round(price / d) * d) <= tol);
+}
+
+/** Strength 0–10 by the book's signs (see the spec, 4.4). */
+export function levelStrength(l: {
+  kind: LevelKind; touches: number; nearTouches: number; falseBreaks: number; longTail: boolean; newExtreme: boolean; round: boolean;
+}): number {
+  const raw = BASE[l.kind]
+    + Math.min(l.touches, 4) * 0.5
+    + Math.min(l.nearTouches, 3) * 0.25
+    + Math.min(l.falseBreaks, 3) * 1
+    + (l.longTail ? 0.5 : 0)
+    + (l.newExtreme ? 0.5 : 0);
+  return Math.min(10, raw * (l.round ? 1.2 : 1));
+}
+
+/**
+ * Levels of one timeframe by the book: trend reversals, historical, limit and paranormal-candle levels,
+ * merged within the tolerance; a level closed through that later held from the other side becomes a mirror
+ * level with the opposite role. `live` are the unbroken ones; `brokenPrices` the broken ones (retest targets).
+ */
+export function findGerchikLevels(
+  candles: readonly Candle[],
+  tf: Timeframe,
+  opts: GerchikOpts,
+): { live: Level[]; brokenPrices: number[] } {
+  const atrValues = atr(candles, opts.atrPeriod);
+  const atrAt = (i: number) => {
+    for (let k = i; k >= 0; k--) if (Number.isFinite(atrValues[k])) return atrValues[k];
+    const n = Math.min(candles.length, i + 1);
+    let sum = 0;
+    for (let k = 0; k < n; k++) sum += candles[k].high - candles[k].low;
+    return n ? sum / n : NaN;
+  };
+  const tol = (p: number) => tolOf(p, opts.tolPct);
+  const cands: Candidate[] = [];
+  const add = (price: number, side: Level['side'], index: number, kind: LevelKind, newExtreme = false) =>
+    cands.push({ price, side, index, kinds: new Set([kind]), newExtreme });
+
+  // Trend reversals and historical repeats, from key points.
+  const kps = findKeyPoints(candles, opts.fractalN);
+  for (const kp of kps) {
+    const side = kp.kind === 'high' ? 'resistance' : 'support';
+    if (breakAway(candles, kp, tol(kp.price)) >= opts.breakAwayAtr * atrAt(kp.index)) {
+      add(kp.price, side, kp.index, 'излом', madeNewExtreme(candles, kp.index, kp.price, side, tol(kp.price)));
+    }
+    const twin = kps.find((o) => o !== kp && o.kind === kp.kind && o.index < kp.index && Math.abs(o.price - kp.price) <= tol(kp.price));
+    if (twin) add(kp.kind === 'high' ? Math.max(kp.price, twin.price) : Math.min(kp.price, twin.price), side, twin.index, 'исторический');
+  }
+
+  // Limit levels: 3+ hits on one price in a row (one candle without a hit allowed), no breach.
+  for (const side of ['resistance', 'support'] as const) {
+    const up = side === 'resistance';
+    const ext = (c: Candle) => (up ? c.high : c.low);
+    for (let i = 0; i < candles.length; i++) {
+      const ref = ext(candles[i]);
+      const t = tol(ref);
+      let hits = 1;
+      let gaps = 0;
+      let best = ref;
+      for (let j = i + 1; j < candles.length; j++) {
+        const e = ext(candles[j]);
+        if (up ? e > ref + t : e < ref - t) break;
+        if (Math.abs(e - ref) <= t) {
+          hits++;
+          best = up ? Math.max(best, e) : Math.min(best, e);
+        } else if (++gaps > 1) break;
+      }
+      if (hits >= 3) add(best, side, i, 'лимитный');
+    }
+  }
+
+  // Paranormal candles: both ends, once confirmed by a later touch, near touch or false break.
+  for (let i = 1; i < candles.length; i++) {
+    const c = candles[i];
+    if (c.high - c.low < opts.paranormalAtr * atrAt(i - 1)) continue;
+    for (const [price, side] of [[c.high, 'resistance'], [c.low, 'support']] as const) {
+      const ev = scanLevel(candles, i, price, side, tol(price), opts.nearMult);
+      if (ev.touches.length + ev.nearTouches.length + ev.falseBreaks.length > 0) add(price, side, i, 'паранормальный');
+    }
+  }
+
+  const live: Level[] = [];
+  const brokenPrices: number[] = [];
+  for (const g of mergeCandidates(cands, tol)) {
+    const t = tol(g.price);
+    const first = scanLevel(candles, g.index, g.price, g.side, t, opts.nearMult);
+    let side = g.side;
+    let events: LevelEvents[] = [first];
+    if (first.brokenAt !== null) {
+      const flipped: Level['side'] = g.side === 'resistance' ? 'support' : 'resistance';
+      const after = scanLevel(candles, first.brokenAt, g.price, flipped, t, opts.nearMult);
+      const held = after.brokenAt === null && after.touches.length + after.nearTouches.length + after.falseBreaks.length > 0;
+      if (!held) {
+        brokenPrices.push(g.price);
+        continue;
+      }
+      g.kinds.add('зеркальный');
+      side = flipped;
+      events = [first, after];
+    }
+    const sum = (k: 'touches' | 'nearTouches' | 'falseBreaks') => events.reduce((s, e) => s + e[k].length, 0);
+    const kind = KIND_ORDER.find((k) => g.kinds.has(k))!;
+    const origin = candles[g.index];
+    const range = origin.high - origin.low;
+    const tail = g.side === 'resistance' ? origin.high - Math.max(origin.open, origin.close) : Math.min(origin.open, origin.close) - origin.low;
+    const round = isRound(g.price, t);
+    const touches = sum('touches');
+    const nearTouches = sum('nearTouches');
+    const falseBreaks = sum('falseBreaks');
+    const lastIdx = Math.max(g.index, ...events.flatMap((e) => [...e.touches, ...e.nearTouches, ...e.falseBreaks]));
+    live.push({
+      price: g.price,
+      side,
+      touches,
+      nearTouches,
+      falseBreaks,
+      strength: levelStrength({ kind, touches, nearTouches, falseBreaks, longTail: range > 0 && tail >= 0.5 * range, newExtreme: g.newExtreme, round }),
+      firstTime: origin.time,
+      lastTouchTime: candles[lastIdx].time,
+      compression: false,
+      kind,
+      source: tf,
+      strong: false,
+      round,
+      tags: [...KIND_ORDER.filter((k) => k !== kind && g.kinds.has(k)), ...(round ? ['круглый'] : [])],
+    });
+  }
+  return { live, brokenPrices };
+}
+
+/** Same-side candidates within the tolerance become one: the most extreme price, the earliest origin, all kinds. */
+function mergeCandidates(cands: Candidate[], tol: (p: number) => number): Candidate[] {
+  const out: Candidate[] = [];
+  for (const c of [...cands].sort((a, b) => a.price - b.price)) {
+    const g = out.find((o) => o.side === c.side && Math.abs(o.price - c.price) <= tol(o.price));
+    if (!g) {
+      out.push({ ...c, kinds: new Set(c.kinds) });
+      continue;
+    }
+    g.price = c.side === 'resistance' ? Math.max(g.price, c.price) : Math.min(g.price, c.price);
+    g.index = Math.min(g.index, c.index);
+    g.newExtreme ||= c.newExtreme;
+    for (const k of c.kinds) g.kinds.add(k);
+  }
+  return out;
+}
+
+/** After the reversal at `index`, the move away set a new extreme beyond everything before the reversal. */
+function madeNewExtreme(candles: readonly Candle[], index: number, price: number, side: Level['side'], tol: number): boolean {
+  if (index === 0) return false;
+  const up = side === 'resistance';
+  let before = up ? Infinity : -Infinity;
+  for (let k = 0; k < index; k++) before = up ? Math.min(before, candles[k].low) : Math.max(before, candles[k].high);
+  for (let j = index + 1; j < candles.length; j++) {
+    const c = candles[j];
+    if (up ? c.high >= price - tol : c.low <= price + tol) break;
+    if (up ? c.low < before : c.high > before) return true;
+  }
+  return false;
+}

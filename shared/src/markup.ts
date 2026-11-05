@@ -1,4 +1,5 @@
 /** Chart markup produced by `core.analyze()`. Times are candle open times in ms. */
+import type { Timeframe } from './timeframe.ts';
 
 export type Dir = 'bull' | 'bear';
 export type Scope = 'external' | 'internal';
@@ -28,10 +29,14 @@ export interface LiquidityPool {
   sweptTime?: number;
 }
 
+/** Price level kinds from the book, strongest first. */
+export type LevelKind = 'излом' | 'исторический' | 'зеркальный' | 'лимитный' | 'паранормальный';
+
 export interface Level {
   price: number;
   side: 'resistance' | 'support';
   touches: number;
+  /** 0–10 by the book's strength signs. */
   strength: number;
   firstTime: number;
   lastTouchTime: number;
@@ -40,8 +45,16 @@ export interface Level {
   compressionPoints?: { time: number; price: number }[];
   /** Time of the first touch of the level in the squeeze (where the triangle starts). */
   compressionStart?: number;
-  breakout?: { time: number; dir: Dir; false: boolean };
-  /** What makes this a key level, strongest first: 'PDH', 'PWL', 'PMH', 'Max', 'EQH', '×4', 'HTF ×3'… */
+  /** Kind by the book (the strongest of the kinds found at this price; the others are in `tags`). */
+  kind: LevelKind;
+  /** Timeframe the level was found on. */
+  source: Timeframe;
+  /** Found on 1d/4h and shown on a lower chart. */
+  strong: boolean;
+  falseBreaks: number;
+  nearTouches: number;
+  round: boolean;
+  /** Other kinds at this price, 'круглый', and for strong levels the source prefix first ('D' / '4h'). */
   tags: string[];
 }
 
