@@ -1,4 +1,5 @@
-import type { BreakoutLevelOpts } from './breakoutLevels.ts';
+import type { GerchikOpts } from './gerchik/findLevels.ts';
+import type { SqueezeOpts } from './squeeze.ts';
 
 export interface AnalysisSettings {
   atrPeriod: number;
@@ -6,19 +7,9 @@ export interface AnalysisSettings {
   swingInternal: number;
   breakBy: 'close' | 'wick';
   eqTolAtr: number;
-  levels: {
-    lookback: number;
-    tolAtr: number;
-    minTouches: number;
-    compressionSwings: number;
-    compressionAtrBars: number;
-    compressionDistAtr: number;
-    breakoutAtr: number;
-    breakoutRvol: number;
-    rvolPeriod: number;
-    falseBreakBars: number;
-  };
-  breakoutLevels: BreakoutLevelOpts;
+  /** Levels by the book; `tolPct` is the default touch tolerance (the chart may pass its own). */
+  gerchik: GerchikOpts;
+  squeeze: SqueezeOpts;
   /** Swing size used to spot squeezes (finer than the internal structure so triangles show sooner). */
   squeezeSwingN: number;
   /** Expected pullback zone as retracement ratios of the impulse. */
@@ -35,23 +26,8 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   swingInternal: 3,
   breakBy: 'close',
   eqTolAtr: 0.1,
-  levels: {
-    lookback: 300,
-    tolAtr: 0.25,
-    minTouches: 3,
-    compressionSwings: 3,
-    compressionAtrBars: 20,
-    compressionDistAtr: 1,
-    breakoutAtr: 0.1,
-    breakoutRvol: 2,
-    rvolPeriod: 20,
-    falseBreakBars: 3,
-  },
-  breakoutLevels: {
-    lookback: 300, tolAtr: 0.25, minTouches: 3,
-    squeezeBars: 60, squeezeMinSwings: 2, squeezeDistAtr: 1.5, squeezeTolAtr: 0.3, squeezeRecentBars: 20, squeezeMinTouches: 3,
-    maxDistAtr: 4, maxPerSide: 2, minScore: 5, breakoutAtr: 0.1, boostAtr: 0.5,
-  },
+  gerchik: { tolPct: 0.05, fractalN: 2, breakAwayAtr: 1.5, paranormalAtr: 2, nearMult: 3, atrPeriod: 14 },
+  squeeze: { bars: 60, minSwings: 2, distAtr: 1.5, recentBars: 20, minTouches: 3 },
   squeezeSwingN: 2,
   fibCorrection: [0.382, 0.618],
   fibMinImpulseAtr: 3,

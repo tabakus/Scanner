@@ -1,4 +1,4 @@
-import { correctionZone, FIB_CORRECTION, retracement, type Candle, type FibGrid, type Level } from '@sm/shared';
+import { correctionZone, FIB_CORRECTION, retracement, type Candle, type FibGrid } from '@sm/shared';
 import { impulseOrigin } from './impulse.ts';
 import type { IndexedBreak } from './structure.ts';
 
@@ -43,17 +43,14 @@ export function buildFib(
 }
 
 /**
- * The retest target of a breakout: a key level broken (for real) in the impulse direction that lies
- * between the 0.236 and 0.786 retracements; the one nearest the end of the impulse wins.
+ * The retest target of a breakout: a broken level that lies between the 0.236 and 0.786 retracements of the
+ * impulse; the one nearest the end of the impulse wins.
  */
-export function findRetest(fib: FibGrid, levels: readonly Level[]): number | undefined {
-  const bull = fib.to.price > fib.from.price;
+export function findRetest(fib: FibGrid, brokenPrices: readonly number[]): number | undefined {
   const a = retracement(fib.from.price, fib.to.price, 0.236);
   const b = retracement(fib.from.price, fib.to.price, 0.786);
   const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
-  const hits = levels.filter(
-    (l) => l.breakout && !l.breakout.false && l.breakout.dir === (bull ? 'bull' : 'bear') && l.price >= lo && l.price <= hi,
-  );
+  const hits = brokenPrices.filter((p) => p >= lo && p <= hi);
   if (hits.length === 0) return undefined;
-  return hits.reduce((best, l) => (Math.abs(l.price - fib.to.price) < Math.abs(best.price - fib.to.price) ? l : best)).price;
+  return hits.reduce((best, p) => (Math.abs(p - fib.to.price) < Math.abs(best - fib.to.price) ? p : best));
 }

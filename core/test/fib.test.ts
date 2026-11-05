@@ -1,4 +1,3 @@
-import type { Level } from '@sm/shared';
 import { buildFib, findRetest } from '../src/fib.ts';
 import type { IndexedBreak } from '../src/structure.ts';
 import { hl } from './helpers.ts';
@@ -39,17 +38,11 @@ test('expected correction zone is 0.382–0.618 of the impulse', () => {
   expect(fib.correction.bottom).toBeCloseTo(138.2, 10);
 });
 
-test('findRetest picks a level broken in the impulse direction inside the correction range', () => {
+test('findRetest picks a broken level inside the correction range', () => {
   const fib = buildFib(BULL, [brk('bull', 1, 4)], RATIOS, OTE)!;
-  const lvl = (price: number, dir: 'bull' | 'bear', isFalse = false): Level => ({
-    price, side: 'support', touches: 3, strength: 3, firstTime: 0, lastTouchTime: 0, compression: false, tags: ['PDH'],
-    breakout: { time: 1, dir, false: isFalse },
-  });
-  expect(findRetest(fib, [lvl(150, 'bull')])).toBe(150);
-  expect(findRetest(fib, [lvl(150, 'bear')])).toBeUndefined();
-  expect(findRetest(fib, [lvl(150, 'bull', true)])).toBeUndefined();
-  expect(findRetest(fib, [lvl(195, 'bull')])).toBeUndefined(); // shallower than 0.236
-  expect(findRetest(fib, [lvl(170, 'bull'), lvl(140, 'bull')])).toBe(170); // nearest to the end of the impulse
+  expect(findRetest(fib, [150])).toBe(150);
+  expect(findRetest(fib, [195])).toBeUndefined(); // shallower than 0.236
+  expect(findRetest(fib, [170, 140])).toBe(170); // nearest to the end of the impulse
 });
 
 test('skips impulses smaller than the minimum range and uses the previous one', () => {

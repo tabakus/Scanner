@@ -1,21 +1,25 @@
 import { tfToMs, type Candle, type Markup, type SwingPoint, type Timeframe } from '@sm/shared';
 import { atr } from './atr.ts';
 import { buildFib, findRetest } from './fib.ts';
-import { findBreakoutLevels } from './breakoutLevels.ts';
-import { periodExtremes } from './keyLevels.ts';
-import { findLevels } from './levels.ts';
+import { findGerchikLevels } from './gerchik/findLevels.ts';
+import { mergeStrong, selectLevels } from './gerchik/selectLevels.ts';
 import { findLiquidity } from './liquidity.ts';
 import { DEFAULT_ANALYSIS, type AnalysisSettings } from './settings.ts';
+import { applySqueezes } from './squeeze.ts';
 import { detectStructure } from './structure.ts';
 import { findSwings, type IndexedSwing } from './swings.ts';
 
-/** Extra data for key levels: daily candles (previous day/week/month extremes) and the higher timeframe. */
+/** Higher-timeframe candles for the strong levels, and the touch tolerance (percent of the price). */
 export interface AnalysisContext {
   daily?: readonly Candle[];
-  htf?: { candles: readonly Candle[]; tf: Timeframe };
+  h4?: readonly Candle[];
+  tolPct?: number;
 }
 
-/** Chart markup from closed candles only (the forming candle is ignored): breakout levels, squeezes, liquidity, Fibonacci. */
+/**
+ * Chart markup from closed candles only (the forming candle is ignored): levels by the book (strong ones from
+ * 1d/4h, working ones from this timeframe), squeezes into them, liquidity and the last impulse's Fibonacci.
+ */
 export function analyze(
   candles: readonly Candle[],
   tf: Timeframe,
@@ -30,16 +34,20 @@ export function analyze(
   const ext = detectStructure(closed, extSwings, s.swingExternal, { breakBy: s.breakBy });
   const liquidity = findLiquidity(closed, [...intSwings, ...extSwings], atrValues, { eqTolAtr: s.eqTolAtr, tfMs: tfToMs(tf) });
 
-  const levels = findBreakoutLevels(closed, atrValues, intSwings, s.breakoutLevels, {
-    pools: liquidity,
-    extremes: periodExtremes(ctx.daily ?? []),
-    htfLevels: ctx.htf ? htfClusters(ctx.htf.candles, s) : [],
-  }, findSwings(closed, s.squeezeSwingN, 'internal'));
+  const tolPct = ctx.tolPct ?? s.gerchik.tolPct;
+  const opts = { ...s.gerchik, tolPct };
+  const levelsOf = (c: readonly Candle[] | undefined, src: Timeframe) => findGerchikLevels((c ?? []).filter((x) => x.closed), src, opts).live;
+  const working = findGerchikLevels(closed, tf, opts);
+  const strong = tf === '1d' ? [] : tf === '4h' ? levelsOf(ctx.daily, '1d') : mergeStrong(levelsOf(ctx.daily, '1d'), levelsOf(ctx.h4, '4h'), tolPct);
+  const last = closed[closed.length - 1];
   const atrNow = atrValues[atrValues.length - 1];
+  const selected = last ? selectLevels(last.close, atrNow, strong, working.live, tolPct) : [];
+  const levels = applySqueezes(closed, atrValues, findSwings(closed, s.squeezeSwingN, 'internal'), selected, s.squeeze, tolPct);
+
   const minImpulse = Number.isFinite(atrNow) ? s.fibMinImpulseAtr * atrNow : 0;
   const fib = buildFib(closed, ext.breaks, s.fibRatios, s.fibOte, s.fibCorrection, minImpulse);
-  // Retest target: any tested level the impulse broke through (breakout levels are unbroken by definition).
-  const retest = fib ? findRetest(fib, findLevels(closed, intSwings, atrValues, s.levels)) : undefined;
+  // Retest target: a level this impulse broke through.
+  const retest = fib ? findRetest(fib, working.brokenPrices) : undefined;
   if (fib && retest !== undefined) fib.retest = retest;
 
   return {
@@ -48,12 +56,6 @@ export function analyze(
     levels,
     fib,
   };
-}
-
-/** Multi-touch levels from the higher timeframe's external swings. */
-function htfClusters(candles: readonly Candle[], s: AnalysisSettings) {
-  const closed = candles.filter((c) => c.closed);
-  return findLevels(closed, findSwings(closed, s.swingExternal, 'external'), atr(closed, s.atrPeriod), s.levels);
 }
 
 function stripSwing({ index: _index, ...s }: IndexedSwing): SwingPoint {

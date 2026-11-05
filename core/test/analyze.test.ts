@@ -46,34 +46,57 @@ test('does not repaint history', () => {
   }
 });
 
-test('levels are unbroken breakout levels near the price: at most 2 per side', () => {
+const DAY = 86_400_000;
+/** Daily candles with a clear reversal high at `peak` (a strong level above the price). */
+function reversalDaily(peak: number): Candle[] {
+  const rows: Array<[number, number]> = [[0.95, 0.93], [0.97, 0.95], [0.99, 0.97], [1, 0.98], [0.98, 0.96], [0.96, 0.94], [0.94, 0.92], [0.93, 0.91], [0.95, 0.93]];
+  return rows.map(([h, l], i) => ({ time: i * DAY, open: (h + l) / 2 * peak, high: h * peak, low: l * peak, close: (h + l) / 2 * peak, volume: 1, closed: true }));
+}
+
+test('working levels: at most 2 per side, strength at least 3', () => {
   for (const [file, tf] of [['BTCUSDT-15m.json', '15m'], ['ETHUSDT-5m.json', '5m'], ['SOLUSDT-1h.json', '1h']] as const) {
     const candles = load(file);
     const m = analyze(candles, tf);
     const close = candles[candles.length - 1].close;
-    expect(m.levels.filter((l) => l.side === 'resistance').length).toBeLessThanOrEqual(2);
-    expect(m.levels.filter((l) => l.side === 'support').length).toBeLessThanOrEqual(2);
+    expect(m.levels.filter((l) => l.price > close).length).toBeLessThanOrEqual(2);
+    expect(m.levels.filter((l) => l.price <= close).length).toBeLessThanOrEqual(2);
     for (const l of m.levels) {
-      expect(l.side === 'resistance' ? l.price > close : l.price <= close).toBe(true);
-      expect(l.touches).toBeGreaterThanOrEqual(3);
-      expect(l.tags[0]).toBe('×' + l.touches);
+      expect(l.strong).toBe(false);
+      expect(l.strength).toBeGreaterThanOrEqual(3);
       if (l.compression) expect(l.compressionPoints!.length).toBeGreaterThanOrEqual(2);
     }
   }
 });
 
-test('daily extreme at a breakout level adds its tag', () => {
+test('levels come from 1d, 4h and the working timeframe', () => {
   const candles = load('BTCUSDT-15m.json');
-  const [level] = analyze(candles, '15m').levels;
-  expect(level).toBeDefined();
-  const DAY = 86_400_000;
-  const today = Math.floor(candles[candles.length - 1].time / DAY) * DAY;
-  const daily: Candle[] = [
-    { time: today - DAY, open: level.price, high: level.price, low: level.price, close: level.price, volume: 1, closed: true },
-    { time: today, open: level.price, high: level.price, low: level.price, close: level.price, volume: 1, closed: false },
-  ];
-  const tagged = analyze(candles, '15m', undefined, { daily }).levels.find((l) => l.price === level.price);
-  expect(tagged?.tags).toEqual(expect.arrayContaining(['PDH']));
+  const close = candles[candles.length - 1].close;
+  const m = analyze(candles, '15m', undefined, { daily: reversalDaily(close * 1.01), h4: reversalDaily(close * 1.03) });
+  const strong = m.levels.filter((l) => l.strong);
+  expect(strong.some((l) => l.tags[0] === 'D' && Math.abs(l.price - close * 1.01) < close * 1e-6)).toBe(true);
+  expect(strong.some((l) => l.tags[0] === '4h')).toBe(true);
+});
+
+test('4h chart takes strong levels from 1d only', () => {
+  const candles = load('XRPUSDT-4h.json');
+  const close = candles[candles.length - 1].close;
+  const m = analyze(candles, '4h', undefined, { daily: reversalDaily(close * 1.01), h4: reversalDaily(close * 1.03) });
+  expect(m.levels.some((l) => l.strong && l.tags[0] === 'D')).toBe(true);
+  expect(m.levels.some((l) => l.strong && l.tags[0] === '4h')).toBe(false);
+});
+
+test('analyze without daily or 4h candles', () => {
+  const candles = load('BTCUSDT-15m.json');
+  for (const ctx of [{}, { daily: [], h4: [] }, { daily: reversalDaily(1).slice(0, 2) }]) {
+    expect(analyze(candles, '15m', undefined, ctx).levels.some((l) => l.strong)).toBe(false);
+  }
+});
+
+test('tolPct changes the levels', () => {
+  const candles = load('BTCUSDT-15m.json');
+  const a = analyze(candles, '15m', undefined, { tolPct: 0.01 }).levels;
+  const b = analyze(candles, '15m', undefined, { tolPct: 0.3 }).levels;
+  expect(JSON.stringify(a)).not.toBe(JSON.stringify(b));
 });
 
 test('XRP 4h regression: no squeeze after price undercut the rising lows', () => {
