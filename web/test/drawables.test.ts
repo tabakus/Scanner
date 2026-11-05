@@ -1,13 +1,13 @@
 import type { FibGrid, Level, LiquidityPool, Markup } from '@sm/shared';
-import { DEFAULT_LAYERS, LAYERS, hitTest, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
+import { DEFAULT_LAYERS, LAYERS, hitTest, levelLabel, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
 
 const CTX = { price: 100, lastTime: 10_000, tfMs: 100 };
 const NONE = new Set<LayerId>();
 
 const empty = (): Markup => ({ swings: [], liquidity: [], levels: [], fib: null });
 const level = (over: Partial<Level> = {}): Level => ({
-  price: 110, side: 'resistance', touches: 4, strength: 8, firstTime: 0, lastTouchTime: 500, compression: false,
-  tags: ['×4'], ...over,
+  price: 110, side: 'resistance', touches: 4, nearTouches: 0, falseBreaks: 0, strength: 8, firstTime: 0, lastTouchTime: 500,
+  compression: false, kind: 'излом', source: '15m', strong: false, round: false, tags: [], ...over,
 });
 const pool = (over: Partial<LiquidityPool> = {}): LiquidityPool => ({
   kind: 'EQH', price: 105, times: [100, 200], status: 'open', ...over,
@@ -33,11 +33,29 @@ test('Fibonacci is hidden when its toggle is off', () => {
   expect(of(out, 'rect')).toEqual([]);
 });
 
-test('breakout level line: tags as label, brighter when squeezed', () => {
-  const [plain] = of(draw({ ...empty(), levels: [level()] }), 'segment');
-  const [squeezed] = of(draw({ ...empty(), levels: [level({ compression: true, tags: ['×4', 'поджатие'] })] }), 'segment');
-  expect(plain).toMatchObject({ price: 110, label: '×4', t1: 0, t2: null, color: 'rgba(239,154,154,0.75)' });
-  expect(squeezed).toMatchObject({ label: '×4 · поджатие', color: 'rgba(239,154,154,1)' });
+test('strong level label and width', () => {
+  const l = level({ strong: true, source: '1d', touches: 3, falseBreaks: 2, tags: ['D', 'исторический'] });
+  expect(levelLabel(l)).toBe('D · излом · ×3 · ЛП 2');
+  const [seg] = of(draw({ ...empty(), levels: [l] }), 'segment');
+  expect(seg).toMatchObject({ price: 110, label: 'D · излом · ×3 · ЛП 2', width: 2.5, t1: 0, t2: null });
+});
+
+test('working level label has no timeframe prefix and is thinner', () => {
+  const [seg] = of(draw({ ...empty(), levels: [level({ kind: 'лимитный', touches: 4, falseBreaks: 1 })] }), 'segment');
+  expect(seg).toMatchObject({ label: 'лимитный · ×4 · ЛП 1', width: 1.25, color: 'rgba(239,154,154,0.75)' });
+});
+
+test('false breaks are omitted from the label when zero; a squeezed level is brighter', () => {
+  const [seg] = of(draw({ ...empty(), levels: [level({ compression: true })] }), 'segment');
+  expect(seg).toMatchObject({ label: 'излом · ×4', color: 'rgba(239,154,154,1)' });
+});
+
+test('tooltip lists kind, source, touches, near touches, false breaks and strength', () => {
+  const l = level({ strong: true, source: '4h', touches: 3, nearTouches: 2, falseBreaks: 1, strength: 7.25, tags: ['4h', 'исторический', 'круглый'] });
+  const [seg] = of(draw({ ...empty(), levels: [l] }), 'segment');
+  for (const part of ['Сильный уровень', 'сопротивление 110', 'излом', 'исторический', 'круглый', 'ТФ 4h', 'касания 3', 'почти 2', 'ложные пробои 1', 'сила 7.3']) {
+    expect(seg.tooltip).toContain(part);
+  }
 });
 
 test('squeeze is a filled triangle from the first touch of the level along the rising lows', () => {

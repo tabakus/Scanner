@@ -1,0 +1,15 @@
+{
+  "hash": "19542d34",
+  "configHash": "e27f7d2f",
+  "lockfileHash": "e5511dcd",
+  "browserHash": "5f138a77",
+  "optimized": {
+    "lightweight-charts": {
+      "src": "../../../node_modules/lightweight-charts/dist/lightweight-charts.development.mjs",
+      "file": "lightweight-charts.js",
+      "fileHash": "75a026f8",
+      "needsInterop": false
+    }
+  },
+  "chunks": {}
+}

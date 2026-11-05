@@ -13,17 +13,18 @@ function deferred<T>() {
 type Resp = { candles: Candle[]; markup?: Markup };
 
 function setup() {
-  const requests: { symbol: string; tf: Timeframe; htf?: Timeframe; d: ReturnType<typeof deferred<Resp>> }[] = [];
+  const requests: { symbol: string; tf: Timeframe; tol: number; d: ReturnType<typeof deferred<Resp>> }[] = [];
   const view = { setData: vi.fn(), update: vi.fn(), setMarkup: vi.fn() };
   const subscribe = vi.fn();
   const ctl = new ChartController({
-    fetchChart: (symbol, tf, htf) => {
+    fetchChart: (symbol, tf, tol) => {
       const d = deferred<Resp>();
-      requests.push({ symbol, tf, htf, d });
+      requests.push({ symbol, tf, tol, d });
       return d.promise;
     },
     view,
     subscribe,
+    tol: () => 0.07,
   });
   return { ctl, view, subscribe, requests };
 }
@@ -45,7 +46,7 @@ test('subscribes to the opened chart', async () => {
   const p = ctl.openChart('BTCUSDT', '5m');
   requests[0].d.resolve({ candles: [] });
   await p;
-  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', undefined);
+  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', 0.07);
 });
 
 test('applies bars only for the current chart', async () => {
@@ -62,11 +63,11 @@ test('applies bars only for the current chart', async () => {
 
 const MARKUP = { swings: [], liquidity: [], levels: [], fib: null };
 
-test('applies markup from chart response and passes htf to the request', async () => {
+test('applies markup from chart response; request and subscription carry the tolerance', async () => {
   const { ctl, view, subscribe, requests } = setup();
-  const p = ctl.openChart('BTCUSDT', '5m', '1h');
-  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', '1h');
-  expect(requests[0].htf).toBe('1h');
+  const p = ctl.openChart('BTCUSDT', '5m');
+  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', 0.07);
+  expect(requests[0].tol).toBe(0.07);
   requests[0].d.resolve({ candles: [bar(0)], markup: MARKUP });
   await p;
   expect(view.setMarkup).toHaveBeenCalledWith(MARKUP);
@@ -86,10 +87,10 @@ test('applies markup message only for the current chart', async () => {
 
 test('requested reflects the last requested chart before it loads', async () => {
   const { ctl, requests } = setup();
-  void ctl.openChart('BTCUSDT', '1m', '1h');
+  void ctl.openChart('BTCUSDT', '1m');
   expect(ctl.requested).toEqual({ symbol: 'BTCUSDT', tf: '1m' });
   expect(ctl.shown).toBeNull();
-  void ctl.openChart('BTCUSDT', '15m', '1h');
+  void ctl.openChart('BTCUSDT', '15m');
   requests[1].d.resolve({ candles: [] });
   await vi.waitFor(() => expect(ctl.shown).toEqual({ symbol: 'BTCUSDT', tf: '15m' }));
 });

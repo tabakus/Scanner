@@ -57,6 +57,27 @@ const LIQ_PER_SIDE = 2;
 /** The correction arrow ends this many bars past the last candle. */
 const ARROW_BARS = 5;
 const FIB_SHOWN = [0, 0.382, 0.5, 0.618, 1];
+/** Line widths of strong (1d/4h) and working levels. */
+const STRONG_WIDTH = 2.5;
+const WORKING_WIDTH = 1.25;
+
+/** Level label: `D · излом · ×3 · ЛП 2` for a strong level, `излом · ×3` for a working one (ЛП only when > 0). */
+export function levelLabel(l: Level): string {
+  const parts = [...(l.strong ? [l.tags[0]] : []), l.kind, `×${l.touches}`];
+  if (l.falseBreaks > 0) parts.push(`ЛП ${l.falseBreaks}`);
+  return parts.join(' · ');
+}
+
+function levelTooltip(l: Level): string {
+  const extra = (l.strong ? l.tags.slice(1) : l.tags).filter((t) => t !== l.kind);
+  return [
+    `${l.strong ? 'Сильный' : 'Рабочий'} уровень · ${l.side === 'resistance' ? 'сопротивление' : 'поддержка'} ${fmtPrice(l.price)}`,
+    [l.kind, ...extra].join(', '),
+    `ТФ ${l.source}`,
+    `касания ${l.touches}, почти ${l.nearTouches}, ложные пробои ${l.falseBreaks}`,
+    `сила ${l.strength.toFixed(1)}`,
+  ].join(' · ');
+}
 
 /**
  * Chart drawables for a breakout trader: levels with their squeeze wedges, resting liquidity, and the last
@@ -94,11 +115,9 @@ export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, ctx: 
 
   for (const l of m.levels) {
     const rgb = l.side === 'resistance' ? RESIST : SUPPORT;
-    const label = l.tags.join(' · ');
     out.push({
       kind: 'segment', t1: l.firstTime, t2: null, price: l.price, color: rgba(rgb, l.compression ? 1 : 0.75),
-      width: 1 + Math.min(l.touches, 5) / 2, label,
-      tooltip: `Уровень пробоя · ${l.side === 'resistance' ? 'сопротивление' : 'поддержка'} ${fmtPrice(l.price)} · ${label}`,
+      width: l.strong ? STRONG_WIDTH : WORKING_WIDTH, label: levelLabel(l), tooltip: levelTooltip(l),
     });
   }
 

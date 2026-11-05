@@ -199,3 +199,8 @@ html, body {
   body.show-list #screener { display: flex; }
   #body { position: relative; }
 }
+#header .tol { color: var(--muted); font-size: 12px; white-space: nowrap; }
+#header .tol input {
+  width: 56px; margin-left: 4px; padding: 2px 4px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 4px; font: inherit;
+}

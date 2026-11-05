@@ -1,9 +1,9 @@
-import { autoHtf, isTimeframe, type Timeframe } from '@sm/shared';
+import { isTimeframe, type Timeframe } from '@sm/shared';
 import { fetchChart, fetchScreener } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
-import { loadLayerState, renderLayerControls } from './ui/layers.ts';
+import { loadLayerState, loadTol, renderLayerControls, renderTolControl } from './ui/layers.ts';
 import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
@@ -36,10 +36,13 @@ const socket = new ServerSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'
 const layerState = loadLayerState();
 view.setLayers(layerState.layers);
 
+/** Level touch tolerance, percent of the price (header field «Допуск, %»). */
+let tol = loadTol();
 const controller = new ChartController({
   fetchChart,
   view,
-  subscribe: (symbol, tf, htf) => socket.send({ type: 'subscribeChart', symbol, tf, htf }),
+  subscribe: (symbol, tf, tol) => socket.send({ type: 'subscribeChart', symbol, tf, tol }),
+  tol: () => tol,
 });
 
 const headerEl = document.getElementById('header')!;
@@ -76,6 +79,11 @@ function showChart(symbol: string, tf: Timeframe): void {
   void open(symbol, tf);
 }
 renderLayerControls(headerEl, layerState, (s) => view.setLayers(s.layers));
+// Changing the tolerance rebuilds the levels: reopen the current chart with it.
+renderTolControl(headerEl, tol, (v) => {
+  tol = v;
+  if (screen === 'chart') void open(target().symbol, target().tf);
+});
 
 const screener = new ScreenerPanel(document.getElementById('screener')!, {
   onOpen: (symbol) => void open(symbol, target().tf),
@@ -98,7 +106,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
   screener.setActive(symbol);
   header.setError('');
   try {
-    if (!(await controller.openChart(symbol, tf, autoHtf(tf)))) return; // superseded by a later request
+    if (!(await controller.openChart(symbol, tf))) return; // superseded by a later request
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);
@@ -106,7 +114,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
     header.setError(err instanceof Error ? err.message : String(err));
     header.show(state.symbol, state.tf);
     screener.setActive(state.symbol);
-    if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf, autoHtf(state.tf));
+    if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf);
   }
 }
 

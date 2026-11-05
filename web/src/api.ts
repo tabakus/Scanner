@@ -5,12 +5,10 @@ export interface ChartResponse {
   tf: Timeframe;
   candles: Candle[];
   markup: Markup;
-  htf?: Timeframe;
 }
 
-export async function fetchChart(symbol: string, tf: Timeframe, htf?: Timeframe): Promise<ChartResponse> {
-  const q = new URLSearchParams({ symbol, tf });
-  if (htf) q.set('htf', htf);
+export async function fetchChart(symbol: string, tf: Timeframe, tol: number): Promise<ChartResponse> {
+  const q = new URLSearchParams({ symbol, tf, tol: String(tol) });
   const res = await fetch(`/api/chart?${q}`);
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
