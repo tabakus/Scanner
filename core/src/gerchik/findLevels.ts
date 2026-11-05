@@ -1,7 +1,7 @@
 import type { Candle, Level, LevelKind, Timeframe } from '@sm/shared';
 import { atr } from '../atr.ts';
 import { breakAway, findKeyPoints } from './keyPoints.ts';
-import { scanLevel, tolOf, type LevelEvents } from './levelEvents.ts';
+import { floatEps, scanLevel, tolOf, type LevelEvents } from './levelEvents.ts';
 
 export interface GerchikOpts {
   /** Touch tolerance, percent of the price. */
@@ -34,7 +34,9 @@ interface Candidate {
 export function isRound(price: number, tol: number): boolean {
   if (!(price > 0)) return false;
   const step = 10 ** (Math.floor(Math.log10(price)) - 1);
-  return [step, step / 2, step / 4].some((d) => Math.abs(price - Math.round(price / d) * d) <= tol);
+  // Capped, or with a wide tolerance almost every price would count as round.
+  const t = Math.min(tol, step / 40) + floatEps(price);
+  return [step, step / 2, step / 4].some((d) => Math.abs(price - Math.round(price / d) * d) <= t);
 }
 
 /** Strength 0–10 by the book's signs (see the spec, 4.4). */
@@ -125,15 +127,17 @@ export function findGerchikLevels(
     let events: LevelEvents[] = [first];
     if (first.brokenAt !== null) {
       const flipped: Level['side'] = g.side === 'resistance' ? 'support' : 'resistance';
-      const after = scanLevel(candles, first.brokenAt, g.price, flipped, t, opts.nearMult);
-      const held = after.brokenAt === null && after.touches.length + after.nearTouches.length + after.falseBreaks.length > 0;
+      // A mirror needs the price to leave the level's zone on the other side first, then come back to it.
+      const left = leftZone(candles, first.brokenAt, g.price, flipped, t, opts.nearMult);
+      const after = left === null ? null : scanLevel(candles, left, g.price, flipped, t, opts.nearMult);
+      const held = after !== null && after.brokenAt === null && after.touches.length + after.nearTouches.length + after.falseBreaks.length > 0;
       if (!held) {
         brokenPrices.push(g.price);
         continue;
       }
       g.kinds.add('зеркальный');
       side = flipped;
-      events = [first, after];
+      events = [first, after!];
     }
     const sum = (k: 'touches' | 'nearTouches' | 'falseBreaks') => events.reduce((s, e) => s + e[k].length, 0);
     const kind = KIND_ORDER.find((k) => g.kinds.has(k))!;
@@ -166,14 +170,16 @@ export function findGerchikLevels(
 }
 
 /**
- * Same-side live levels within the tolerance of a stronger one fold into it (strongest first, so no chaining):
+ * Live levels within `mult` × tolerance of a stronger one fold into it, whatever their side (strongest first, so no
+ * chaining):
  * the strongest kind wins (strength moves by the difference of the bases), the other kinds become tags.
  * Sorted by price.
  */
-export function clusterLevels(levels: readonly Level[], tolPct: number): Level[] {
+export function clusterLevels(levels: readonly Level[], tolPct: number, mult = 1): Level[] {
   const kept: Level[] = [];
   for (const l of [...levels].sort((a, b) => b.strength - a.strength || b.firstTime - a.firstTime)) {
-    const k = kept.find((x) => x.side === l.side && Math.abs(x.price - l.price) <= tolOf(x.price, tolPct));
+    // Either side: a resistance and a support on one price would be two lines on top of each other.
+    const k = kept.find((x) => Math.abs(x.price - l.price) <= mult * tolOf(x.price, tolPct));
     if (!k) {
       kept.push({ ...l, tags: [...l.tags] });
       continue;
@@ -199,4 +205,19 @@ function madeNewExtreme(candles: readonly Candle[], index: number, price: number
     if (up ? c.low < before : c.high > before) return true;
   }
   return false;
+}
+
+/**
+ * After a break at `from`, the first candle that left the level's near zone on the new side (`side` = the role
+ * after the break), or null if the price closed back through the level first or never left.
+ */
+function leftZone(candles: readonly Candle[], from: number, price: number, side: Level['side'], tol: number, nearMult: number): number | null {
+  const eps = floatEps(price);
+  const support = side === 'support';
+  for (let j = from + 1; j < candles.length; j++) {
+    const c = candles[j];
+    if (support ? c.close < price - tol - eps : c.close > price + tol + eps) return null;
+    if (support ? c.low > price + nearMult * tol + eps : c.high < price - nearMult * tol - eps) return j;
+  }
+  return null;
 }

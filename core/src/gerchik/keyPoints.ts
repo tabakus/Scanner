@@ -33,7 +33,8 @@ export function breakAway(candles: readonly Candle[], kp: KeyPoint, tol: number)
   let far = 0;
   for (let j = kp.index + 1; j < candles.length; j++) {
     const c = candles[j];
-    if (kp.kind === 'high' ? c.high >= kp.price - tol : c.low <= kp.price + tol) break;
+    const t = tol + Math.abs(kp.price) * 1e-9;
+    if (kp.kind === 'high' ? c.high >= kp.price - t : c.low <= kp.price + t) break;
     far = Math.max(far, kp.kind === 'high' ? kp.price - c.low : c.high - kp.price);
   }
   return far;

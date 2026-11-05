@@ -120,3 +120,29 @@ test('levels are clustered around the strongest one, not chained', () => {
   expect(out.map((l) => l.price)).toEqual([100, 100.09]);
   expect(out[0].tags).toContain('лимитный');
 });
+
+test('a marginal break with an immediate return is not a mirror level', () => {
+  const c = bars([
+    [94, 96, 94, 95], [95, 98, 95, 97], [97, 100, 97, 98], [98, 98.5, 96, 96.5], [96.5, 97, 94, 94.5],
+    [94.5, 95, 93, 94], [94, 97, 94, 96.5], [96.5, 99, 96, 98.5], [98.5, 100.2, 98.5, 100.1], // closes 0.1 above: break
+    [100.1, 100.2, 99.98, 100.05], [100.05, 100.15, 99.97, 100.04],                               // never left the zone
+  ]);
+  const r = findGerchikLevels(c, '1h', OPTS);
+  expect(near(r.live, 100).some((l) => kinds(l).includes('зеркальный'))).toBe(false);
+  expect(r.brokenPrices).toContain(100);
+});
+
+test('roundness tolerance is capped at a 40th of the step', () => {
+  expect(isRound(79_630, 80_000 * 0.002)).toBe(false); // 0.2% tolerance would make it round
+  expect(isRound(79_990, 80_000 * 0.002)).toBe(true);
+});
+
+test('opposite-side levels within the tolerance are one level', () => {
+  const mk = (price: number, side: Level['side'], strength: number): Level => ({
+    price, side, touches: 1, nearTouches: 0, falseBreaks: 0, strength, firstTime: 0, lastTouchTime: 0,
+    compression: false, kind: 'излом', source: '1h', strong: false, round: false, tags: [],
+  });
+  const out = clusterLevels([mk(100, 'resistance', 5), mk(100.03, 'support', 4)], 0.05);
+  expect(out).toHaveLength(1);
+  expect(out[0]).toMatchObject({ price: 100, side: 'resistance' });
+});

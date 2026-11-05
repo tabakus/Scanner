@@ -29,18 +29,25 @@ export function scanLevel(
 ): LevelEvents {
   const ev: LevelEvents = { touches: [], nearTouches: [], falseBreaks: [], brokenAt: null };
   const up = side === 'resistance';
+  // Prices sit on a tick grid, so a difference of exactly one tolerance must not flip on float noise.
+  const eps = floatEps(price);
   for (let j = from + 1; j < candles.length; j++) {
     const c = candles[j];
     // Distance of the close and of the extreme beyond the level (positive = beyond).
     const closeBeyond = up ? c.close - price : price - c.close;
     const extBeyond = up ? c.high - price : price - c.low;
-    if (closeBeyond > tol) {
+    if (closeBeyond > tol + eps) {
       ev.brokenAt = j;
       break;
     }
-    if (extBeyond > tol) ev.falseBreaks.push(j);
-    else if (extBeyond >= -tol) ev.touches.push(j);
-    else if (extBeyond >= -nearMult * tol) ev.nearTouches.push(j);
+    if (extBeyond > tol + eps) ev.falseBreaks.push(j);
+    else if (extBeyond >= -tol - eps) ev.touches.push(j);
+    else if (extBeyond >= -nearMult * tol - eps) ev.nearTouches.push(j);
   }
   return ev;
+}
+
+/** Slack for comparing prices against a tolerance: far below one tick, far above float rounding error. */
+export function floatEps(price: number): number {
+  return Math.abs(price) * 1e-9;
 }

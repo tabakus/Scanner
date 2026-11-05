@@ -45,3 +45,24 @@ test('4h and 1d levels within tolerance merge', () => {
   expect(out.map((l) => [l.price, l.source])).toEqual([[101, '1d'], [103, '4h']]);
   expect(out[0]).toMatchObject({ touches: 5, falseBreaks: 2, strength: 6.5 });
 });
+
+test('a weak or unshown strong level does not hide a working level', () => {
+  const weak = selectLevels(100, 1, [lvl(101, { source: '1d', strength: 2.5 })], [lvl(101.02, { strength: 8 })], 0.05);
+  expect(weak.map((l) => [l.price, l.strong])).toEqual([[101.02, false]]);
+  const third = [101, 101.5, 102].map((p) => lvl(p, { source: '1d' }));
+  const out = selectLevels(100, 1, third, [lvl(102.02, { strength: 8 })], 0.05);
+  expect(out.some((l) => l.price === 102.02 && !l.strong)).toBe(true);
+});
+
+test('strong levels within 3 tolerances are one line', () => {
+  const out = selectLevels(100, 1, [lvl(101, { source: '1d', strength: 6 }), lvl(101.1, { source: '4h', strength: 5 })], [], 0.05);
+  expect(out.map((l) => l.price)).toEqual([101]);
+  const merged = mergeStrong([lvl(101, { source: '1d', strength: 6 })], [lvl(101.12, { source: '4h', strength: 5 })], 0.05);
+  expect(merged.map((l) => l.price)).toEqual([101]);
+});
+
+test('a working level within 3 tolerances of a shown strong one is folded', () => {
+  const out = selectLevels(100, 1, [lvl(101, { source: '1d', touches: 2 })], [lvl(101.12)], 0.05);
+  expect(out).toHaveLength(1);
+  expect(out[0].touches).toBe(3);
+});

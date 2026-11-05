@@ -34,3 +34,10 @@ test('support mirrors resistance', () => {
   ]);
   expect(scanLevel(c, 0, 100, 'support', 0.05)).toEqual({ touches: [1], nearTouches: [2], falseBreaks: [3], brokenAt: 4 });
 });
+
+test('a close one tolerance beyond on a tick grid is not a break (float noise)', () => {
+  for (const [level, close] of [[0.0002, 0.0002001], [0.06, 0.06003], [0.7, 0.70035], [80_000, 80_040]] as const) {
+    const c = bars([[level * 0.99, level * 0.995, level * 0.98, level * 0.99], [level, close, level * 0.99, close]]);
+    expect(scanLevel(c, 0, level, 'resistance', tolOf(level, 0.05)).brokenAt).toBeNull();
+  }
+});
