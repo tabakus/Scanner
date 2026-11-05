@@ -6,3 +6,6 @@ logs/
 *.log
 
 graphify-out/
+
+# Vite dependency cache
+.vite/
