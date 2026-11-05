@@ -1,5 +1,5 @@
 import type { Level } from '@sm/shared';
-import { findGerchikLevels, isRound, levelStrength, type GerchikOpts } from '../../src/gerchik/findLevels.ts';
+import { clusterLevels, findGerchikLevels, isRound, levelStrength, type GerchikOpts } from '../../src/gerchik/findLevels.ts';
 import { bars, hl } from '../helpers.ts';
 
 const OPTS: GerchikOpts = { tolPct: 0.05, fractalN: 2, breakAwayAtr: 1.5, paranormalAtr: 2, nearMult: 3, atrPeriod: 3 };
@@ -95,4 +95,28 @@ test('roundness and tolerance work for sub-cent prices', () => {
     expect(Number.isFinite(l.strength)).toBe(true);
     expect(typeof l.round).toBe('boolean');
   }
+});
+
+test('an old broken level does not swallow a fresh reversal at the same price', () => {
+  const c = bars([
+    [96, 98, 96, 97], [97, 99, 97, 98], [98, 100, 98, 99], [99, 99, 96, 96.5], [96.5, 97, 94, 94.5],   // old peak 100 (idx 2)
+    [94.5, 95, 93, 94], [94, 97, 94, 96.5], [96.5, 101, 96.5, 100.8], [100.8, 104, 100.5, 103.5],       // broken by close
+    [103.5, 104, 99, 99.2], [99.2, 99.5, 95, 95.5], [95.5, 96, 93, 93.5],                                 // back below: no mirror
+    [93.5, 97, 93.5, 96.5], [96.5, 99, 96, 98.5], [98.5, 100.01, 98, 99], [99, 99.2, 96, 96.5],         // fresh peak 100.01 (idx 14)
+    [96.5, 97, 94, 94.5], [94.5, 95, 93, 93.5], [93.5, 94.5, 93, 94],
+  ]);
+  const fresh = near(findGerchikLevels(c, '1h', OPTS).live, 100);
+  expect(fresh).toHaveLength(1);
+  expect(fresh[0]).toMatchObject({ side: 'resistance', kind: 'излом' });
+  expect(fresh[0].firstTime).toBe(c[14].time);
+});
+
+test('levels are clustered around the strongest one, not chained', () => {
+  const mk = (price: number, strength: number, kind: Level['kind']): Level => ({
+    price, side: 'resistance', touches: 1, nearTouches: 0, falseBreaks: 0, strength, firstTime: 0, lastTouchTime: 0,
+    compression: false, kind, source: '1h', strong: false, round: false, tags: [],
+  });
+  const out = clusterLevels([mk(100.045, 4, 'лимитный'), mk(100, 5, 'излом'), mk(100.09, 3, 'исторический')], 0.05);
+  expect(out.map((l) => l.price)).toEqual([100, 100.09]);
+  expect(out[0].tags).toContain('лимитный');
 });

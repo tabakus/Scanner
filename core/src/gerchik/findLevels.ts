@@ -118,7 +118,7 @@ export function findGerchikLevels(
 
   const live: Level[] = [];
   const brokenPrices: number[] = [];
-  for (const g of mergeCandidates(cands, tol)) {
+  for (const g of cands) {
     const t = tol(g.price);
     const first = scanLevel(candles, g.index, g.price, g.side, t, opts.nearMult);
     let side = g.side;
@@ -162,24 +162,29 @@ export function findGerchikLevels(
       tags: [...KIND_ORDER.filter((k) => k !== kind && g.kinds.has(k)), ...(round ? ['круглый'] : [])],
     });
   }
-  return { live, brokenPrices };
+  return { live: clusterLevels(live, opts.tolPct), brokenPrices };
 }
 
-/** Same-side candidates within the tolerance become one: the most extreme price, the earliest origin, all kinds. */
-function mergeCandidates(cands: Candidate[], tol: (p: number) => number): Candidate[] {
-  const out: Candidate[] = [];
-  for (const c of [...cands].sort((a, b) => a.price - b.price)) {
-    const g = out.find((o) => o.side === c.side && Math.abs(o.price - c.price) <= tol(o.price));
-    if (!g) {
-      out.push({ ...c, kinds: new Set(c.kinds) });
+/**
+ * Same-side live levels within the tolerance of a stronger one fold into it (strongest first, so no chaining):
+ * the strongest kind wins (strength moves by the difference of the bases), the other kinds become tags.
+ * Sorted by price.
+ */
+export function clusterLevels(levels: readonly Level[], tolPct: number): Level[] {
+  const kept: Level[] = [];
+  for (const l of [...levels].sort((a, b) => b.strength - a.strength || b.firstTime - a.firstTime)) {
+    const k = kept.find((x) => x.side === l.side && Math.abs(x.price - l.price) <= tolOf(x.price, tolPct));
+    if (!k) {
+      kept.push({ ...l, tags: [...l.tags] });
       continue;
     }
-    g.price = c.side === 'resistance' ? Math.max(g.price, c.price) : Math.min(g.price, c.price);
-    g.index = Math.min(g.index, c.index);
-    g.newExtreme ||= c.newExtreme;
-    for (const k of c.kinds) g.kinds.add(k);
+    const kinds = new Set<LevelKind>([k.kind, l.kind, ...[...k.tags, ...l.tags].filter((t): t is LevelKind => t in BASE)]);
+    const best = KIND_ORDER.find((x) => kinds.has(x))!;
+    k.strength = Math.min(10, k.strength + BASE[best] - BASE[k.kind]);
+    k.kind = best;
+    k.tags = [...KIND_ORDER.filter((x) => x !== best && kinds.has(x)), ...(k.round ? ['круглый'] : [])];
   }
-  return out;
+  return kept.sort((a, b) => a.price - b.price);
 }
 
 /** After the reversal at `index`, the move away set a new extreme beyond everything before the reversal. */
