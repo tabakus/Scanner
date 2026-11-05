@@ -1,8 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import websocket from '@fastify/websocket';
-import { analyze } from '@sm/core';
+import { analyze as coreAnalyze } from '@sm/core';
 import {
-  isHigherTf,
   isTimeframe,
   type ClientMsg,
   type ConnStatus,
@@ -21,6 +20,10 @@ const DEFAULT_CANDLES = 300;
 const MAX_CANDLES = 1500;
 /** Grid cards one browser may stream at once. */
 const MAX_MINIS = 24;
+/** Level touch tolerance accepted from the chart, percent of the price. */
+const TOL_DEFAULT = 0.05;
+const TOL_MIN = 0.01;
+const TOL_MAX = 0.5;
 
 export interface ApiDeps {
   feed: ChartFeed;
@@ -29,6 +32,8 @@ export interface ApiDeps {
   screener?: ScreenerSource;
   /** Minimum gap between screener messages to one browser (default 2 s). */
   screenerThrottleMs?: number;
+  /** Markup builder (the core one by default; tests pass a spy). */
+  analyze?: typeof coreAnalyze;
 }
 
 /** What the API needs from the screener. */
@@ -41,26 +46,34 @@ export interface ScreenerSource {
 interface ChartKey {
   symbol: string;
   tf: Timeframe;
-  /** Only set when strictly higher than `tf`. */
-  htf?: Timeframe;
+  /** Level touch tolerance, percent of the price. */
+  tol: number;
+}
+
+/** Touch tolerance from a request: a number in 0.01–0.5, otherwise the default 0.05. */
+export function clampTol(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= TOL_MIN && n <= TOL_MAX ? n : TOL_DEFAULT;
 }
 
 export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): FastifyInstance {
   const app = Fastify(opts);
   app.register(websocket);
   const { feed } = deps;
+  const analyze = deps.analyze ?? coreAnalyze;
 
   /** Normalises and validates a chart request; returns an error message or the key. */
-  const parse = (symbol: unknown, tf: unknown, htf: unknown): ChartKey | string => {
+  const parse = (symbol: unknown, tf: unknown, tol?: unknown): ChartKey | string => {
     if (!isTimeframe(tf)) return `unknown timeframe: ${String(tf)}`;
-    if (htf !== undefined && !isTimeframe(htf)) return `unknown timeframe: ${String(htf)}`;
     const s = typeof symbol === 'string' ? symbol.toUpperCase() : '';
     if (!deps.symbols().has(s)) return `unknown symbol: ${String(symbol)}`;
-    return { symbol: s, tf, htf: htf && isHigherTf(htf as Timeframe, tf) ? (htf as Timeframe) : undefined };
+    return { symbol: s, tf, tol: clampTol(tol) };
   };
 
-  /** Feed pairs a chart needs: its timeframe, the HTF, and daily candles for previous day/week/month levels. */
-  const pairsOf = (k: ChartKey): Timeframe[] => [...new Set([k.tf, ...(k.htf ? [k.htf] : []), '1d' as const])];
+  /** Feed pairs a chart needs: its timeframe plus 4h and 1d for the strong levels. */
+  const pairsOf = (k: ChartKey): Timeframe[] => [...new Set([k.tf, '4h' as const, '1d' as const])].filter(
+    (tf) => !(k.tf === '1d' && tf === '4h'),
+  );
   const load = async (k: ChartKey) => {
     const done: Timeframe[] = [];
     try {
@@ -76,20 +89,21 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
   const release = (k: ChartKey) => {
     for (const tf of pairsOf(k)) feed.release(k.symbol, tf);
   };
-  const markupOf = (k: ChartKey) => {
-    const htf = k.htf ? { candles: feed.candles(k.symbol, k.htf), tf: k.htf } : undefined;
-    return {
-      markup: analyze(feed.candles(k.symbol, k.tf), k.tf, undefined, { daily: feed.candles(k.symbol, '1d'), htf }),
-    };
-  };
+  const markupOf = (k: ChartKey) => ({
+    markup: analyze(feed.candles(k.symbol, k.tf), k.tf, undefined, {
+      daily: feed.candles(k.symbol, '1d'),
+      h4: feed.candles(k.symbol, '4h'),
+      tolPct: k.tol,
+    }),
+  });
 
   app.get('/api/chart', async (req, reply) => {
-    const q = req.query as { symbol?: string; tf?: string; htf?: string };
-    const k = parse(q.symbol, q.tf, q.htf);
+    const q = req.query as { symbol?: string; tf?: string; tol?: string };
+    const k = parse(q.symbol, q.tf, q.tol);
     if (typeof k === 'string') return reply.code(400).send({ error: k });
     await load(k);
     try {
-      return { symbol: k.symbol, tf: k.tf, candles: feed.candles(k.symbol, k.tf), ...(k.htf ? { htf: k.htf } : {}), ...markupOf(k) };
+      return { symbol: k.symbol, tf: k.tf, candles: feed.candles(k.symbol, k.tf), ...markupOf(k) };
     } finally {
       release(k);
     }
@@ -98,7 +112,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
   // History of one grid card: candles only, no HTF, daily candles or markup.
   app.get('/api/candles', async (req, reply) => {
     const q = req.query as { symbol?: string; tf?: string; limit?: string };
-    const k = parse(q.symbol, q.tf, undefined);
+    const k = parse(q.symbol, q.tf);
     if (typeof k === 'string') return reply.code(400).send({ error: k });
     const limit = Math.min(MAX_CANDLES, Math.max(1, Math.floor(Number(q.limit)) || DEFAULT_CANDLES));
     const candles = await feed.load(k.symbol, k.tf);
@@ -137,7 +151,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         const next = new Map<string, { symbol: string; tf: Timeframe }>();
         for (const p of Array.isArray(raw) ? raw : []) {
           if (next.size >= MAX_MINIS) break;
-          const k = parse(p?.symbol, p?.tf, undefined);
+          const k = parse(p?.symbol, p?.tf);
           if (typeof k !== 'string') next.set(miniKey(k.symbol, k.tf), k);
         }
         for (const [key, ready] of minis) {
@@ -206,7 +220,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         if (msg.type === 'unsubscribeChart') return unsubscribe();
         if (msg.type === 'subscribeMinis') return setMinis(msg.pairs);
         if (msg.type !== 'subscribeChart') return;
-        const k = parse(msg.symbol, msg.tf, msg.htf);
+        const k = parse(msg.symbol, msg.tf, msg.tol);
         if (typeof k === 'string') return;
         unsubscribe();
         current = k;

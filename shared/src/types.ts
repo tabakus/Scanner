@@ -33,7 +33,8 @@ export interface MiniPair {
 
 /** Browser → server. */
 export type ClientMsg =
-  | { type: 'subscribeChart'; symbol: string; tf: Timeframe; htf?: Timeframe }
+  /** `tol`: level touch tolerance, percent of the price (default 0.05). */
+  | { type: 'subscribeChart'; symbol: string; tf: Timeframe; tol?: number }
   | { type: 'unsubscribeChart' }
   /** The full set of grid cards on screen (replaces the previous set). */
   | { type: 'subscribeMinis'; pairs: MiniPair[] };

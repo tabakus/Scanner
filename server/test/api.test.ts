@@ -1,6 +1,6 @@
 ﻿import { EventEmitter } from 'node:events';
 import { isHigherTf, type Candle, type ConnStatus, type ScreenerRow, type ServerMsg } from '@sm/shared';
-import { buildApi } from '../src/api.ts';
+import { buildApi, clampTol } from '../src/api.ts';
 import { ChartFeed } from '../src/chartFeed.ts';
 import { CandleStore } from '../src/store/candleStore.ts';
 import { BinanceRest } from '../src/binance/rest.ts';
@@ -92,26 +92,40 @@ test('returns markup with candles', async () => {
   expect(Object.keys(body.markup).sort()).toEqual(['fib', 'levels', 'liquidity', 'swings']);
 });
 
-test('loads the htf when it is higher (for HTF levels)', async () => {
+test('chart loads tf, 4h and 1d', async () => {
   const { app, rest } = setupWithRest();
-  const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=5m&htf=1h' })).json();
-  expect(body.htf).toBe('1h');
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '1h', '1d']);
+  const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=5m' })).json();
+  expect(body.htf).toBeUndefined();
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '4h', '1d']);
 });
 
-test('skips htf when not higher', async () => {
+test('4h and 1d charts do not load twice', async () => {
   const { app, rest } = setupWithRest();
-  for (const htf of ['15m', '1h']) {
-    await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=1h&htf=${htf}` });
-  }
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1]).filter((tf) => tf !== '1d').every((tf) => tf === '1h')).toBe(true);
+  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=4h' });
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['4h', '1d']);
+});
+
+test('tol is clamped', () => {
+  expect(clampTol('abc')).toBe(0.05);
+  expect(clampTol(undefined)).toBe(0.05);
+  expect(clampTol(0.001)).toBe(0.05);
+  expect(clampTol(1)).toBe(0.05);
+  expect(clampTol(0.2)).toBe(0.2);
+  expect(clampTol('0.3')).toBe(0.3);
+});
+
+test('chart tol changes the markup', async () => {
+  const { app } = setupWithRest();
+  const levels = async (tol: string) => (await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=15m&tol=${tol}` })).json().markup.levels;
+  expect(Array.isArray(await levels('0.05'))).toBe(true);
+  expect((await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m&tol=abc' })).statusCode).toBe(200);
 });
 
 test('loads daily candles for key levels', async () => {
   const { app, rest } = setupWithRest();
   const res = await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' });
   expect(res.statusCode).toBe(200);
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['15m', '1d']);
+  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['15m', '4h', '1d']);
 });
 
 test('daily chart does not load 1d twice', async () => {
@@ -120,9 +134,9 @@ test('daily chart does not load 1d twice', async () => {
   expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['1d']);
 });
 
-test('rejects unknown htf', async () => {
+test('htf parameter is ignored', async () => {
   const { app } = setup();
-  expect((await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=1h&htf=2h' })).statusCode).toBe(400);
+  expect((await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=1h&htf=2h' })).statusCode).toBe(200);
 });
 
 test('pushes markup on closed bar only', async () => {
@@ -132,7 +146,7 @@ test('pushes markup on closed bar only', async () => {
   const ws = await app.injectWS('/ws', {}, {
     onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
   });
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
   await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
   stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: { ...bar(180_000), closed: false } });
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'bar')).toHaveLength(1));
@@ -143,14 +157,14 @@ test('pushes markup on closed bar only', async () => {
   const markup = msgs.find((m) => m.type === 'markup')!;
   expect(markup).toMatchObject({ symbol: 'BTCUSDT', tf: '5m' });
 
-  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1h', candle: bar(3_600_000) });
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '4h', candle: bar(14_400_000) });
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'markup')).toHaveLength(2));
   expect(msgs.filter((m) => m.type === 'bar')).toHaveLength(2);
   ws.terminate();
   await app.close();
 });
 
-test('rapid chart switch with htf does not leak subscriptions', async () => {
+test('rapid chart switch does not leak subscriptions', async () => {
   const stream = new FakeStream();
   const rest = {
     fetchKlines: vi.fn(() => new Promise<Candle[]>((r) => setTimeout(() => r([bar(0)]), 20))),
@@ -160,29 +174,29 @@ test('rapid chart switch with htf does not leak subscriptions', async () => {
   const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT', 'ETHUSDT']) });
   await app.ready();
   const ws = await app.injectWS('/ws');
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
   await new Promise((r) => setTimeout(r, 5));
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'ETHUSDT', tf: '5m', htf: '1h' }));
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'ETHUSDT', tf: '5m' }));
   await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(6), { timeout: 2000 });
   await vi.waitFor(() => {
     const unsubscribed = stream.unsubscribe.mock.calls.flatMap((c) => c[0]);
-    expect(unsubscribed.sort()).toEqual(['btcusdt@kline_1d', 'btcusdt@kline_1h', 'btcusdt@kline_5m']);
+    expect(unsubscribed.sort()).toEqual(['btcusdt@kline_1d', 'btcusdt@kline_4h', 'btcusdt@kline_5m']);
   }, { timeout: 2000 });
   ws.terminate();
   await app.close();
 });
 
-test('forwards feed reset of the chart or its htf as a reset message', async () => {
+test('forwards feed reset of the chart or its 4h/1d as a reset message', async () => {
   const { app, stream, feed } = setup();
   await app.ready();
   const msgs: ServerMsg[] = [];
   const ws = await app.injectWS('/ws', {}, {
     onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
   });
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', htf: '1h' }));
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
   await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
   feed.emit('reset', 'ETHUSDT', '5m');
-  feed.emit('reset', 'BTCUSDT', '1h');
+  feed.emit('reset', 'BTCUSDT', '4h');
   feed.emit('reset', 'BTCUSDT', '5m');
   await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'reset')).toHaveLength(2));
   expect(msgs.filter((m) => m.type === 'reset')).toEqual([
@@ -394,6 +408,25 @@ test('a failed mini subscription is retried when the set is sent again', async (
   expect(stream.subscribe).not.toHaveBeenCalled();
   ws.send(set);
   await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledWith(['btcusdt@kline_5m']));
+  ws.terminate();
+  await app.close();
+});
+
+test('markup pushes keep the subscription tol', async () => {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null }));
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), analyze });
+  await app.ready();
+  const msgs: ServerMsg[] = [];
+  const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', tol: 0.3 }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: bar(300_000) });
+  await vi.waitFor(() => expect(msgs.some((m) => m.type === 'markup')).toBe(true));
+  expect(analyze.mock.calls.at(-1)![3]).toMatchObject({ tolPct: 0.3 });
   ws.terminate();
   await app.close();
 });
