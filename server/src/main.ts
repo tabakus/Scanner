@@ -3,7 +3,6 @@ import { BinanceRest } from './binance/rest.ts';
 import { BinanceStream } from './binance/stream.ts';
 import { ChartFeed } from './chartFeed.ts';
 import { Screener } from './screener.ts';
-import { SetupScanner } from './setupScanner.ts';
 import { StatusTracker } from './status.ts';
 import { CandleStore } from './store/candleStore.ts';
 
@@ -35,15 +34,11 @@ const status = new StatusTracker(stream, rest);
 
 const symbols = new Set(await rest.fetchSymbols());
 const screener = new Screener({ rest });
-// Breakout setups of every listed coin on the grid timeframe (the grid sends its timeframe and settings).
-const scanner = new SetupScanner({ feed });
-screener.on('update', (rows) => scanner.setSymbols(rows.map((r) => r.symbol)));
 // The screener refreshes exchange info hourly, so new listings become openable without a restart.
-const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener, scanner }, { logger });
+const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener }, { logger });
 
 feed.on('error', (err) => app.log.error({ err }, 'chart feed error'));
 screener.on('error', (err) => app.log.warn({ err }, 'screener error'));
-scanner.on('error', (err) => app.log.warn({ err }, 'setup scanner error'));
 stream.on('down', () => app.log.warn('Binance stream down, still retrying'));
 stream.on('reconnected', () => app.log.info('Binance stream reconnected'));
 setInterval(() => status.refresh(), 1000).unref();

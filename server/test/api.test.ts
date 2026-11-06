@@ -1,6 +1,6 @@
 ﻿import { EventEmitter } from 'node:events';
 import { isHigherTf, type Candle, type ConnStatus, type ScreenerRow, type ServerMsg } from '@sm/shared';
-import { buildApi, clampStop, clampTol } from '../src/api.ts';
+import { buildApi } from '../src/api.ts';
 import { ChartFeed } from '../src/chartFeed.ts';
 import { CandleStore } from '../src/store/candleStore.ts';
 import { BinanceRest } from '../src/binance/rest.ts';
@@ -86,84 +86,6 @@ test('status follows stream and rate limit', () => {
   expect(changes).toEqual(['online', 'rate_limited', 'online', 'reconnecting', 'binance_down', 'online']);
 });
 
-test('returns markup with candles', async () => {
-  const { app } = setup();
-  const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' })).json();
-  expect(Object.keys(body.markup).sort()).toEqual(['fib', 'levels', 'liquidity', 'setups', 'swings']);
-});
-
-test('chart loads tf, 4h and 1d', async () => {
-  const { app, rest } = setupWithRest();
-  const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=5m' })).json();
-  expect(body.htf).toBeUndefined();
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['5m', '4h', '1d']);
-});
-
-test('4h and 1d charts do not load twice', async () => {
-  const { app, rest } = setupWithRest();
-  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=4h' });
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['4h', '1d']);
-});
-
-test('tol is clamped', () => {
-  expect(clampTol('abc')).toBe(0.05);
-  expect(clampTol(undefined)).toBe(0.05);
-  expect(clampTol(0.001)).toBe(0.05);
-  expect(clampTol(1)).toBe(0.05);
-  expect(clampTol(0.2)).toBe(0.2);
-  expect(clampTol('0.3')).toBe(0.3);
-});
-
-test('chart tol changes the markup', async () => {
-  const { app } = setupWithRest();
-  const levels = async (tol: string) => (await app.inject({ url: `/api/chart?symbol=BTCUSDT&tf=15m&tol=${tol}` })).json().markup.levels;
-  expect(Array.isArray(await levels('0.05'))).toBe(true);
-  expect((await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m&tol=abc' })).statusCode).toBe(200);
-});
-
-test('loads daily candles for key levels', async () => {
-  const { app, rest } = setupWithRest();
-  const res = await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' });
-  expect(res.statusCode).toBe(200);
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['15m', '4h', '1d']);
-});
-
-test('daily chart does not load 1d twice', async () => {
-  const { app, rest } = setupWithRest();
-  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=1d' });
-  expect(rest.fetchKlines.mock.calls.map((c) => c[1])).toEqual(['1d']);
-});
-
-test('htf parameter is ignored', async () => {
-  const { app } = setup();
-  expect((await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=1h&htf=2h' })).statusCode).toBe(200);
-});
-
-test('pushes markup on closed bar only', async () => {
-  const { app, stream } = setup();
-  await app.ready();
-  const msgs: ServerMsg[] = [];
-  const ws = await app.injectWS('/ws', {}, {
-    onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
-  });
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
-  stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: { ...bar(180_000), closed: false } });
-  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'bar')).toHaveLength(1));
-  expect(msgs.some((m) => m.type === 'markup')).toBe(false);
-
-  stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: bar(180_000) });
-  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'markup')).toHaveLength(1));
-  const markup = msgs.find((m) => m.type === 'markup')!;
-  expect(markup).toMatchObject({ symbol: 'BTCUSDT', tf: '5m' });
-
-  stream.emit('kline', { symbol: 'BTCUSDT', tf: '4h', candle: bar(14_400_000) });
-  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'markup')).toHaveLength(2));
-  expect(msgs.filter((m) => m.type === 'bar')).toHaveLength(2);
-  ws.terminate();
-  await app.close();
-});
-
 test('rapid chart switch does not leak subscriptions', async () => {
   const stream = new FakeStream();
   const rest = {
@@ -177,16 +99,16 @@ test('rapid chart switch does not leak subscriptions', async () => {
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
   await new Promise((r) => setTimeout(r, 5));
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'ETHUSDT', tf: '5m' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(6), { timeout: 2000 });
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2), { timeout: 2000 });
   await vi.waitFor(() => {
     const unsubscribed = stream.unsubscribe.mock.calls.flatMap((c) => c[0]);
-    expect(unsubscribed.sort()).toEqual(['btcusdt@kline_1d', 'btcusdt@kline_4h', 'btcusdt@kline_5m']);
+    expect(unsubscribed).toEqual(['btcusdt@kline_5m']);
   }, { timeout: 2000 });
   ws.terminate();
   await app.close();
 });
 
-test('forwards feed reset of the chart or its 4h/1d as a reset message', async () => {
+test('forwards feed reset of the chart as a reset message', async () => {
   const { app, stream, feed } = setup();
   await app.ready();
   const msgs: ServerMsg[] = [];
@@ -194,13 +116,12 @@ test('forwards feed reset of the chart or its 4h/1d as a reset message', async (
     onInit: (client) => client.on('message', (d) => msgs.push(JSON.parse(String(d)))),
   });
   ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m' }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(1));
   feed.emit('reset', 'ETHUSDT', '5m');
   feed.emit('reset', 'BTCUSDT', '4h');
   feed.emit('reset', 'BTCUSDT', '5m');
-  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'reset')).toHaveLength(2));
+  await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'reset')).toHaveLength(1));
   expect(msgs.filter((m) => m.type === 'reset')).toEqual([
-    { type: 'reset', symbol: 'BTCUSDT', tf: '5m' },
     { type: 'reset', symbol: 'BTCUSDT', tf: '5m' },
   ]);
   ws.terminate();
@@ -338,7 +259,6 @@ test('subscribeMinis subscribes new pairs and streams their bars', async () => {
   await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(2));
   stream.emit('kline', { symbol: 'ETHUSDT', tf: '1m', candle: bar(180_000) });
   await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'bar', symbol: 'ETHUSDT', tf: '1m', candle: bar(180_000) }));
-  expect(msgs.some((m) => m.type === 'markup')).toBe(false);
   ws.terminate();
   await app.close();
 });
@@ -412,68 +332,19 @@ test('a failed mini subscription is retried when the set is sent again', async (
   await app.close();
 });
 
-test('markup pushes keep the subscription tol', async () => {
-  const stream = new FakeStream();
-  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
-  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
-  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
-  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null, setups: [] }));
-  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), analyze });
+
+test('chart response has candles only, and no markup is pushed', async () => {
+  const { app, stream } = setup();
+  const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' })).json();
+  expect(Object.keys(body).sort()).toEqual(['candles', 'symbol', 'tf']);
   await app.ready();
   const msgs: ServerMsg[] = [];
   const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
-  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '5m', tol: 0.3 }));
-  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledTimes(3));
-  stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: bar(300_000) });
-  await vi.waitFor(() => expect(msgs.some((m) => m.type === 'markup')).toBe(true));
-  expect(analyze.mock.calls.at(-1)![3]).toMatchObject({ tolPct: 0.3 });
-  ws.terminate();
-  await app.close();
-});
-
-test('stop is clamped', () => {
-  expect(clampStop(undefined)).toBe(0.2);
-  expect(clampStop('x')).toBe(0.2);
-  expect(clampStop(0.01)).toBe(0.2);
-  expect(clampStop(3)).toBe(0.2);
-  expect(clampStop('0.5')).toBe(0.5);
-  expect(clampStop(2)).toBe(2);
-});
-
-test('chart stop reaches analyze', async () => {
-  const stream = new FakeStream();
-  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
-  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
-  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
-  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null, setups: [] }));
-  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), analyze });
-  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m&stop=0.4' });
-  expect(analyze.mock.calls.at(-1)![3]).toMatchObject({ stopPct: 0.4 });
-});
-
-class FakeScanner extends EventEmitter {
-  current = { tf: '5m' as const, items: [{ symbol: 'BTCUSDT', dir: 'up' as const, status: 'waiting' as const }] };
-  configure = vi.fn();
-}
-
-test('setups are sent on connect and on update; gridScan configures the scanner', async () => {
-  const stream = new FakeStream();
-  const rest = { fetchKlines: vi.fn(async () => [bar(0)]) };
-  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
-  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
-  const scanner = new FakeScanner();
-  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), scanner });
-  await app.ready();
-  const msgs: ServerMsg[] = [];
-  const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
-  await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'setups', ...scanner.current }));
-  scanner.emit('update', { tf: '5m', items: [] });
-  await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'setups', tf: '5m', items: [] }));
-  ws.send(JSON.stringify({ type: 'gridScan', tf: '15m', tol: 0.1, stop: 9 }));
-  await vi.waitFor(() => expect(scanner.configure).toHaveBeenCalledWith({ tf: '15m', tol: 0.1, stop: 0.2 }));
-  ws.send(JSON.stringify({ type: 'gridScan', tf: '2h' }));
-  await new Promise((r) => setTimeout(r, 30));
-  expect(scanner.configure).toHaveBeenCalledTimes(1);
+  ws.send(JSON.stringify({ type: 'subscribeChart', symbol: 'BTCUSDT', tf: '1m' }));
+  await vi.waitFor(() => expect(stream.subscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']));
+  stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: bar(180_000) });
+  await vi.waitFor(() => expect(msgs.some((m) => m.type === 'bar')).toBe(true));
+  expect(msgs.map((m) => m.type).sort()).toEqual(['bar', 'status']);
   ws.terminate();
   await app.close();
 });

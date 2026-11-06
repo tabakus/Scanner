@@ -74,34 +74,7 @@ html, body {
 
 #header { flex-wrap: wrap; }
 
-#header .layers { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-#header .layers button.on { color: var(--text); background: #1e2329; }
-#header .layers label { display: flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--muted); }
-#header .layers select {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 2px 4px;
-}
-
 #chart { position: relative; flex: 1; min-height: 0; }
-
-.chart-tooltip {
-  position: absolute;
-  z-index: 10;
-  display: none;
-  max-width: 220px;
-  padding: 4px 8px;
-  background: rgba(30, 35, 41, 0.95);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text);
-  font-size: 12px;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
 
 #body { flex: 1; min-height: 0; display: flex; }
 #body #chart { flex: 1; min-width: 0; }
@@ -199,12 +172,3 @@ html, body {
   body.show-list #screener { display: flex; }
   #body { position: relative; }
 }
-#header .tol { color: var(--muted); font-size: 12px; white-space: nowrap; }
-#header .tol input {
-  width: 56px; margin-left: 4px; padding: 2px 4px; background: var(--bg); color: var(--text);
-  border: 1px solid var(--border); border-radius: 4px; font: inherit;
-}
-.grid-card-setups { display: flex; gap: 3px; }
-.grid-card-setup { font-size: 11px; padding: 0 5px; border-radius: 3px; white-space: nowrap; }
-.grid-card-setup.up { color: #26a69a; background: rgba(38, 166, 154, 0.15); }
-.grid-card-setup.down { color: #ef5350; background: rgba(239, 83, 80, 0.15); }

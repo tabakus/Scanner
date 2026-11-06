@@ -10,7 +10,6 @@ export class ServerSocket {
   private everOpened = false;
   private lastSubscribe: ClientMsg | null = null;
   private lastMinis: ClientMsg | null = null;
-  private lastScan: ClientMsg | null = null;
   private readonly listeners: ((msg: ServerMsg) => void)[] = [];
   private readonly closeListeners: (() => void)[] = [];
   private readonly reconnectListeners: (() => void)[] = [];
@@ -40,7 +39,6 @@ export class ServerSocket {
     if (msg.type === 'subscribeChart') this.lastSubscribe = msg;
     if (msg.type === 'unsubscribeChart') this.lastSubscribe = null;
     if (msg.type === 'subscribeMinis') this.lastMinis = msg;
-    if (msg.type === 'gridScan') this.lastScan = msg;
     if (this.ws?.readyState === OPEN) this.ws.send(JSON.stringify(msg));
   }
 
@@ -51,7 +49,6 @@ export class ServerSocket {
       this.attempts = 0;
       if (this.lastSubscribe) ws.send(JSON.stringify(this.lastSubscribe));
       if (this.lastMinis) ws.send(JSON.stringify(this.lastMinis));
-      if (this.lastScan) ws.send(JSON.stringify(this.lastScan));
       if (this.everOpened) for (const cb of this.reconnectListeners) cb();
       this.everOpened = true;
     };

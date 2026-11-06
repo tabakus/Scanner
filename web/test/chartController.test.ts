@@ -1,4 +1,4 @@
-import type { Candle, Markup, Timeframe } from '@sm/shared';
+import type { Candle, Timeframe } from '@sm/shared';
 import { ChartController } from '../src/chart/chartController.ts';
 
 const bar = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1, closed: true });
@@ -10,22 +10,20 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-type Resp = { candles: Candle[]; markup?: Markup };
+type Resp = { candles: Candle[] };
 
 function setup() {
-  const requests: { symbol: string; tf: Timeframe; tol: number; stop: number; d: ReturnType<typeof deferred<Resp>> }[] = [];
-  const view = { setData: vi.fn(), update: vi.fn(), setMarkup: vi.fn() };
+  const requests: { symbol: string; tf: Timeframe; d: ReturnType<typeof deferred<Resp>> }[] = [];
+  const view = { setData: vi.fn(), update: vi.fn() };
   const subscribe = vi.fn();
   const ctl = new ChartController({
-    fetchChart: (symbol, tf, tol, stop) => {
+    fetchChart: (symbol, tf) => {
       const d = deferred<Resp>();
-      requests.push({ symbol, tf, tol, stop, d });
+      requests.push({ symbol, tf, d });
       return d.promise;
     },
     view,
     subscribe,
-    tol: () => 0.07,
-    stop: () => 0.3,
   });
   return { ctl, view, subscribe, requests };
 }
@@ -47,7 +45,7 @@ test('subscribes to the opened chart', async () => {
   const p = ctl.openChart('BTCUSDT', '5m');
   requests[0].d.resolve({ candles: [] });
   await p;
-  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', 0.07, 0.3);
+  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m');
 });
 
 test('applies bars only for the current chart', async () => {
@@ -60,31 +58,6 @@ test('applies bars only for the current chart', async () => {
   ctl.onBar({ type: 'bar', symbol: 'BTCUSDT', tf: '1m', candle: bar(60_000) });
   expect(view.update).toHaveBeenCalledTimes(1);
   expect(view.update).toHaveBeenCalledWith(bar(60_000));
-});
-
-const MARKUP = { swings: [], liquidity: [], levels: [], fib: null, setups: [] };
-
-test('applies markup from chart response; request and subscription carry the tolerance', async () => {
-  const { ctl, view, subscribe, requests } = setup();
-  const p = ctl.openChart('BTCUSDT', '5m');
-  expect(subscribe).toHaveBeenCalledWith('BTCUSDT', '5m', 0.07, 0.3);
-  expect(requests[0].tol).toBe(0.07);
-  expect(requests[0].stop).toBe(0.3);
-  requests[0].d.resolve({ candles: [bar(0)], markup: MARKUP });
-  await p;
-  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP);
-});
-
-test('applies markup message only for the current chart', async () => {
-  const { ctl, view, requests } = setup();
-  const p = ctl.openChart('BTCUSDT', '5m');
-  requests[0].d.resolve({ candles: [bar(0)], markup: MARKUP });
-  await p;
-  view.setMarkup.mockClear();
-  ctl.onMarkup({ type: 'markup', symbol: 'ETHUSDT', tf: '5m', markup: MARKUP });
-  ctl.onMarkup({ type: 'markup', symbol: 'BTCUSDT', tf: '5m', markup: MARKUP });
-  expect(view.setMarkup).toHaveBeenCalledTimes(1);
-  expect(view.setMarkup).toHaveBeenCalledWith(MARKUP);
 });
 
 test('requested reflects the last requested chart before it loads', async () => {

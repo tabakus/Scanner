@@ -1,4 +1,4 @@
-import type { Candle, ScreenerRow, ServerMsg, SetupItem } from '@sm/shared';
+import type { Candle, ScreenerRow, ServerMsg } from '@sm/shared';
 import { fetchCandles } from '../api.ts';
 import { fmtCompact, fmtPct } from '../ui/screenerRows.ts';
 import { GRID_TFS, type GridTf } from './gridOrder.ts';
@@ -18,7 +18,6 @@ export class GridCard {
   /** History was requested for the current timeframe. */
   loaded = false;
   private readonly stats: HTMLElement;
-  private readonly badge: HTMLElement;
   private readonly state: HTMLElement;
   private readonly tfButtons = new Map<GridTf, HTMLButtonElement>();
   private readonly chart: MiniChart;
@@ -56,9 +55,7 @@ export class GridCard {
     expand.textContent = '⤢';
     expand.title = 'Увеличить';
     expand.addEventListener('click', () => this.handlers.onExpand(this.symbol, this.tf));
-    this.badge = document.createElement('span');
-    this.badge.className = 'grid-card-setups';
-    head.append(name, this.badge, tfs, expand);
+    head.append(name, tfs, expand);
 
     const chartEl = document.createElement('div');
     chartEl.className = 'grid-card-chart';
@@ -73,17 +70,6 @@ export class GridCard {
     this.markTf();
     this.setRow(row);
     this.setState('загрузка…');
-  }
-
-  /** Breakout setup badges (`Пробой ↑`/`↓`, `✓` once triggered); empty hides them. */
-  setSetups(items: readonly SetupItem[]): void {
-    this.badge.replaceChildren(...items.map((s) => {
-      const b = document.createElement('span');
-      b.className = `grid-card-setup ${s.dir}`;
-      b.textContent = `Пробой ${s.dir === 'up' ? '↑' : '↓'}${s.status === 'triggered' ? ' ✓' : ''}`;
-      b.title = s.status === 'triggered' ? 'Сетап «Пробой» сработал' : 'Сетап «Пробой»: ждёт входа';
-      return b;
-    }));
   }
 
   /** Refreshes the 24h figures. */

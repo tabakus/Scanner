@@ -12,7 +12,7 @@ const ROWS = [
 const order = (sort: Parameters<typeof sortForGrid>[1], rows = ROWS) => sortForGrid(rows, sort).map((r) => r.symbol);
 
 test('labels and timeframes', () => {
-  expect(GRID_SORTS.map((s) => s.label)).toEqual(['Топ роста', 'Топ падения', 'Сделки', 'Объём', 'Сетапы']);
+  expect(GRID_SORTS.map((s) => s.label)).toEqual(['Топ роста', 'Топ падения', 'Сделки', 'Объём']);
   expect([...GRID_TFS]).toEqual(['1m', '5m', '15m', '1h']);
 });
 
@@ -31,10 +31,4 @@ test('does not mutate the input', () => {
   const rows = [...ROWS];
   sortForGrid(rows, 'volume');
   expect(rows.map((r) => r.symbol)).toEqual(['AUSDT', 'BUSDT', 'CUSDT']);
-});
-
-test('setups sort puts coins with a setup first, then by volume', () => {
-  const withSetup = new Set(['CUSDT']);
-  expect(sortForGrid(ROWS, 'setups', withSetup).map((r) => r.symbol)).toEqual(['CUSDT', 'BUSDT', 'AUSDT']);
-  expect(sortForGrid(ROWS, 'setups').map((r) => r.symbol)).toEqual(['BUSDT', 'AUSDT', 'CUSDT']);
 });
