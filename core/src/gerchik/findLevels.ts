@@ -138,6 +138,8 @@ export function findGerchikLevels(
       broken.push({ level: buildLevel(g, g.side, [first], t), brokenTime: candles[first.brokenAt].time });
       continue;
     }
+    // Also a broken level in its original role, so a setup triggered on this break is still followed after the retest.
+    broken.push({ level: buildLevel(g, g.side, [first], t), brokenTime: candles[first.brokenAt].time });
     g.kinds.add('зеркальный');
     live.push(buildLevel(g, flipped, [first, after!], t));
   }

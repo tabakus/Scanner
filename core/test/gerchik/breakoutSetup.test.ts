@@ -125,3 +125,10 @@ test('down setup mirrors up', () => {
   expect(s.stop).toBeCloseTo(100.4);
   expect(s.take).toBeCloseTo(98.4);
 });
+
+test('a triggered setup older than 30 bars stays until stop or take', () => {
+  const drift: Row[] = Array.from({ length: 40 }, (_, k) => (k % 2 ? [100.4, 100.6, 100.3, 100.5] : [100.5, 100.6, 100.3, 100.4]));
+  const c = up(APPROACH, [[99.75, 100.4, 99.7, 100.3], ...drift]);
+  const s = findBreakoutSetups(c, [], [{ level: level(100), brokenTime: c[25].time }], OPTS);
+  expect(s.map((x) => x.status)).toEqual(['triggered']);
+});

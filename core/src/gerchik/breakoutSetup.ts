@@ -14,8 +14,10 @@ export interface SetupOpts {
 
 const DAY = 86_400_000;
 const MIN_STRENGTH = 5;
-/** Bars searched back for the bar where the setup came together. */
+/** A waiting setup must have come together within this many bars. */
 const WINDOW = 30;
+/** A triggered setup (and a broken level) is followed this many bars back, until its stop or take. */
+const TRADE_LOOKBACK = 300;
 const NEAR_STOPS = 1;
 const BIG_BAR_ATR = 1.5;
 const SMALL_AVG_ATR = 0.8;
@@ -70,7 +72,7 @@ export function findBreakoutSetups(
     ...levels.map((level) => ({ level, brokenIdx: null })),
     ...broken
       .map((b) => ({ level: b.level, brokenIdx: indexOf.get(b.brokenTime) ?? -1 }))
-      .filter((b) => b.brokenIdx >= last - WINDOW),
+      .filter((b) => b.brokenIdx >= last - TRADE_LOOKBACK),
   ].filter((c) => c.level.strength >= MIN_STRENGTH);
 
   const best = new Map<BreakoutSetup['dir'], BreakoutSetup>();
@@ -109,7 +111,7 @@ function setupFor(
   const tol = tolOf(L, opts.tolPct);
   const range = (i: number) => c[i].high - c[i].low;
 
-  for (let i = last; i >= Math.max(4, last - WINDOW); i--) {
+  for (let i = last; i >= Math.max(4, last - TRADE_LOOKBACK); i--) {
     if (c[i].time <= level.firstTime || (brokenIdx !== null && i >= brokenIdx)) continue;
     const a = atrValues[i];
     if (!(a > 0)) continue;
@@ -166,6 +168,8 @@ function setupFor(
       }
       if (triggered && (c[j].low <= stop || c[j].high >= take)) return null;
     }
+    // Only a triggered setup is followed for long; a waiting one goes stale after the window.
+    if (!triggered && i < last - WINDOW) return null;
     return {
       status: triggered ? 'triggered' : 'waiting',
       level: L, levelKind: level.kind, strong: level.strong, time: c[i].time,

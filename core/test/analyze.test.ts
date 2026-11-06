@@ -158,3 +158,10 @@ test('setups on real fixtures are finite', () => {
     expect(m.setups.length).toBeLessThanOrEqual(2);
   }
 });
+
+test('a triggered up setup survives the retest that turns its level into a mirror support', () => {
+  const extra = (rows: Array<[number, number, number, number]>) => [...breakoutChart(), ...bars(rows, 300_000).map((c, k) => ({ ...c, time: breakoutChart().at(-1)!.time + (k + 1) * 300_000 }))];
+  const c = extra([[99.75, 100.4, 99.7, 100.3], [100.3, 100.9, 100.25, 100.8], [100.8, 100.85, 100.6, 100.7], [100.7, 100.75, 100.0, 100.5]]);
+  const setups = analyze(c, '5m', undefined, { stopPct: 0.5 }).setups;
+  expect(setups.find((s) => s.dir === 'up')).toMatchObject({ status: 'triggered' });
+});
