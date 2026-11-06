@@ -1,10 +1,10 @@
-import type { FibGrid, Level, LiquidityPool, Markup } from '@sm/shared';
+import type { BreakoutSetup, FibGrid, Level, LiquidityPool, Markup } from '@sm/shared';
 import { DEFAULT_LAYERS, LAYERS, hitTest, levelLabel, markupToDrawables, type Drawable, type LayerId } from '../src/chart/drawables.ts';
 
 const CTX = { price: 100, lastTime: 10_000, tfMs: 100 };
 const NONE = new Set<LayerId>();
 
-const empty = (): Markup => ({ swings: [], liquidity: [], levels: [], fib: null });
+const empty = (): Markup => ({ swings: [], liquidity: [], levels: [], fib: null, setups: [] });
 const level = (over: Partial<Level> = {}): Level => ({
   price: 110, side: 'resistance', touches: 4, nearTouches: 0, falseBreaks: 0, strength: 8, firstTime: 0, lastTouchTime: 500,
   compression: false, kind: 'излом', source: '15m', strong: false, round: false, tags: [], ...over,
@@ -22,9 +22,9 @@ const of = <K extends Drawable['kind']>(d: Drawable[], kind: K) => d.filter((x):
 
 const FIB = new Set<LayerId>(['fib']);
 
-test('Fibonacci is the only toggle and is on by default', () => {
-  expect(LAYERS.map((l) => l.id)).toEqual(['fib']);
-  expect([...DEFAULT_LAYERS]).toEqual(['fib']);
+test('Fibonacci and breakout setups are toggles, both on by default', () => {
+  expect(LAYERS.map((l) => [l.id, l.label])).toEqual([['fib', 'Фибо'], ['breakout', 'Пробой']]);
+  expect([...DEFAULT_LAYERS]).toEqual(['fib', 'breakout']);
 });
 
 test('Fibonacci is hidden when its toggle is off', () => {
@@ -127,4 +127,29 @@ test('hitTest finds rect under cursor and segment within 4 px', () => {
   expect(hitTest([RECT, SEG], 5000, 20.35, 0.1)).toBe(SEG);
   expect(hitTest([RECT, SEG], 5000, 20.45, 0.1)).toBeUndefined();
   expect(hitTest([RECT], 250, 7, 0.1)).toBeUndefined();
+});
+
+const SETUP: BreakoutSetup = {
+  dir: 'up', status: 'waiting', level: 100, levelKind: 'излом', strong: true, time: 7000, entry: 100.2, stop: 99.2,
+  take: 103.2, risk: 1, technicalStop: false, reasons: ['поджатие (треугольник)', 'подход малыми барами'],
+};
+const BREAKOUT = new Set<LayerId>(['breakout']);
+
+test('waiting setup: marker, entry, stop and take lines with labels', () => {
+  const out = draw({ ...empty(), setups: [SETUP] }, BREAKOUT);
+  expect(of(out, 'marker')).toEqual([expect.objectContaining({ time: 7000, position: 'below', text: 'Пробой ↑' })]);
+  const lines = of(out, 'segment');
+  expect(lines.map((l) => [l.price, l.label])).toEqual([[100.2, 'вход 100.2 · 1:3'], [99.2, 'SL 99.2'], [103.2, 'TP 103.2']]);
+  expect(lines.every((l) => l.t1 === 7000 && l.t2 === null)).toBe(true);
+  expect(lines[0].tooltip).toContain('поджатие (треугольник)');
+});
+
+test('triggered and down setups', () => {
+  const out = draw({ ...empty(), setups: [{ ...SETUP, dir: 'down', status: 'triggered', entry: 99.8 }] }, BREAKOUT);
+  expect(of(out, 'marker')[0]).toMatchObject({ position: 'above', text: 'Пробой ↓' });
+  expect(of(out, 'segment')[0].label).toBe('сработал · вход 99.8 · 1:3');
+});
+
+test('setups are hidden when their toggle is off', () => {
+  expect(draw({ ...empty(), setups: [SETUP] }, NONE)).toEqual([]);
 });

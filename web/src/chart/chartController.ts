@@ -7,15 +7,17 @@ export interface ChartData {
 }
 
 export interface ChartControllerDeps {
-  fetchChart: (symbol: string, tf: Timeframe, tol: number) => Promise<ChartData>;
+  fetchChart: (symbol: string, tf: Timeframe, tol: number, stop: number) => Promise<ChartData>;
   view: {
     setData(candles: Candle[]): void;
     update(bar: Candle): void;
     setMarkup(markup: Markup | undefined): void;
   };
-  subscribe: (symbol: string, tf: Timeframe, tol: number) => void;
+  subscribe: (symbol: string, tf: Timeframe, tol: number, stop: number) => void;
   /** Current level touch tolerance, percent of the price. */
   tol: () => number;
+  /** Current calculated setup stop, percent of the price. */
+  stop: () => number;
 }
 
 /** Keeps the chart in sync with the selected symbol/timeframe; drops stale responses and foreign updates. */
@@ -41,13 +43,14 @@ export class ChartController {
   /** Resolves true when this chart was applied, false when a later request superseded it (even on error). */
   async openChart(symbol: string, tf: Timeframe): Promise<boolean> {
     const tol = this.deps.tol();
+    const stop = this.deps.stop();
     const no = ++this.requestNo;
     this.current = { symbol, tf };
     this.loaded = false;
-    this.deps.subscribe(symbol, tf, tol);
+    this.deps.subscribe(symbol, tf, tol, stop);
     let data: ChartData;
     try {
-      data = await this.deps.fetchChart(symbol, tf, tol);
+      data = await this.deps.fetchChart(symbol, tf, tol, stop);
     } catch (err) {
       if (no !== this.requestNo) return false;
       throw err;

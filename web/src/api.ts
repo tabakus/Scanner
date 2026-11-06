@@ -7,8 +7,8 @@ export interface ChartResponse {
   markup: Markup;
 }
 
-export async function fetchChart(symbol: string, tf: Timeframe, tol: number): Promise<ChartResponse> {
-  const q = new URLSearchParams({ symbol, tf, tol: String(tol) });
+export async function fetchChart(symbol: string, tf: Timeframe, tol: number, stop: number): Promise<ChartResponse> {
+  const q = new URLSearchParams({ symbol, tf, tol: String(tol), stop: String(stop) });
   const res = await fetch(`/api/chart?${q}`);
   const body = await res.json();
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);

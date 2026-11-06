@@ -73,3 +73,20 @@ test('does not resend a chart subscription that was unsubscribed', async () => {
   sockets[1].open();
   expect(sockets[1].sent.map((d) => JSON.parse(d).type)).not.toContain('subscribeChart');
 });
+
+test('resends the last grid scan settings after reconnect', async () => {
+  const sockets: FakeWs[] = [];
+  const s = new ServerSocket('ws://x/ws', () => {
+    const f = new FakeWs();
+    sockets.push(f);
+    return f as unknown as WebSocket;
+  });
+  sockets[0].open();
+  s.send({ type: 'gridScan', tf: '5m', tol: 0.05, stop: 0.2 });
+  s.send({ type: 'gridScan', tf: '15m', tol: 0.05, stop: 0.3 });
+  sockets[0].drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[1].open();
+  const scans = sockets[1].sent.map((d) => JSON.parse(d)).filter((m) => m.type === 'gridScan');
+  expect(scans).toEqual([{ type: 'gridScan', tf: '15m', tol: 0.05, stop: 0.3 }]);
+});

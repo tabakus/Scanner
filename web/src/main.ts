@@ -3,7 +3,7 @@ import { fetchChart, fetchScreener } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { Header } from './ui/header.ts';
-import { loadLayerState, loadTol, renderLayerControls, renderTolControl } from './ui/layers.ts';
+import { loadLayerState, loadStop, loadTol, renderLayerControls, renderStopControl, renderTolControl } from './ui/layers.ts';
 import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
@@ -38,11 +38,14 @@ view.setLayers(layerState.layers);
 
 /** Level touch tolerance, percent of the price (header field «Допуск, %»). */
 let tol = loadTol();
+/** Calculated setup stop, percent of the price (header field «Стоп, %»). */
+let stop = loadStop();
 const controller = new ChartController({
   fetchChart,
   view,
-  subscribe: (symbol, tf, tol) => socket.send({ type: 'subscribeChart', symbol, tf, tol }),
+  subscribe: (symbol, tf, tol, stop) => socket.send({ type: 'subscribeChart', symbol, tf, tol, stop }),
   tol: () => tol,
+  stop: () => stop,
 });
 
 const headerEl = document.getElementById('header')!;
@@ -59,8 +62,10 @@ const bodyEl = document.getElementById('body')!;
 const grid = new GridView(document.getElementById('grid')!, {
   send: (pairs) => socket.send({ type: 'subscribeMinis', pairs }),
   onExpand: (symbol, tf) => showChart(symbol, tf),
+  sendScan: (tf, scanTol, scanStop) => socket.send({ type: 'gridScan', tf, tol: scanTol, stop: scanStop }),
 });
 let screen: 'grid' | 'chart' = 'grid';
+grid.setScanSettings(tol, stop);
 
 function showGrid(): void {
   screen = 'grid';
@@ -82,6 +87,13 @@ renderLayerControls(headerEl, layerState, (s) => view.setLayers(s.layers));
 // Changing the tolerance rebuilds the levels: reopen the current chart with it.
 renderTolControl(headerEl, tol, (v) => {
   tol = v;
+  grid.setScanSettings(tol, stop);
+  if (screen === 'chart') void open(target().symbol, target().tf);
+});
+// Changing the stop rebuilds the setups the same way.
+renderStopControl(headerEl, stop, (v) => {
+  stop = v;
+  grid.setScanSettings(tol, stop);
   if (screen === 'chart') void open(target().symbol, target().tf);
 });
 
@@ -126,6 +138,7 @@ socket.onMessage((msg) => {
     if (screen === 'grid') grid.onBar(msg);
     else controller.onBar(msg);
   } else if (msg.type === 'markup') controller.onMarkup(msg);
+  else if (msg.type === 'setups') grid.onSetups(msg);
   else if (msg.type === 'reset') {
     if (screen === 'grid') return grid.onReset(msg.symbol, msg.tf);
     const t = target();

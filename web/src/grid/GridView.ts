@@ -1,4 +1,4 @@
-import type { ConnStatus, MiniPair, ScreenerRow, ServerMsg, Timeframe } from '@sm/shared';
+import type { ConnStatus, MiniPair, ScreenerRow, ServerMsg, SetupItem, Timeframe } from '@sm/shared';
 import { GridCard } from './GridCard.ts';
 import { GRID_SORTS, GRID_TFS, sortForGrid, type GridSort, type GridTf } from './gridOrder.ts';
 import { MiniSubscriptions } from './miniSubscriptions.ts';
@@ -16,6 +16,8 @@ const STATUS_TEXT: Record<ConnStatus | 'server_down', string> = {
 export interface GridViewDeps {
   send(pairs: MiniPair[]): void;
   onExpand(symbol: string, tf: GridTf): void;
+  /** Asks the server to scan every listed coin for setups on the common timeframe. */
+  sendScan(tf: GridTf, tol: number, stop: number): void;
 }
 
 function loadView(): { sort: GridSort; tf: GridTf } {
@@ -48,6 +50,11 @@ export class GridView {
   private readonly status: HTMLElement;
   private readonly empty: HTMLElement;
   private rows: ScreenerRow[] = [];
+  /** Breakout setups by symbol, for the timeframe in `setupsTf`. */
+  private setups = new Map<string, SetupItem[]>();
+  private setupsTf: Timeframe | null = null;
+  private scanTol = 0.05;
+  private scanStop = 0.2;
   private sort: GridSort;
   private tf: GridTf;
   private shown = true;
@@ -142,6 +149,31 @@ export class GridView {
     if (card && card.tf === tf && card.loaded) void card.load();
   }
 
+  /** Tolerance and stop for the setup scan (and the first scan request). */
+  setScanSettings(tol: number, stop: number): void {
+    this.scanTol = tol;
+    this.scanStop = stop;
+    this.deps.sendScan(this.tf, tol, stop);
+  }
+
+  /** Setups of the listed coins from the server scanner. */
+  onSetups(msg: Extract<ServerMsg, { type: 'setups' }>): void {
+    this.setupsTf = msg.tf;
+    this.setups = new Map();
+    for (const it of msg.items) this.setups.set(it.symbol, [...(this.setups.get(it.symbol) ?? []), it]);
+    this.applySetups();
+  }
+
+  /** Badges on cards that show the scanned timeframe; re-sorts when sorting by setups. */
+  private applySetups(): void {
+    for (const card of this.cards.values()) this.badgeOf(card);
+    if (this.sort === 'setups') this.reorder();
+  }
+
+  private badgeOf(card: GridCard): void {
+    card.setSetups(card.tf === this.setupsTf ? this.setups.get(card.symbol) ?? [] : []);
+  }
+
   setStatus(s: ConnStatus | 'server_down'): void {
     this.status.textContent = STATUS_TEXT[s];
     this.status.dataset.level = s === 'online' ? 'ok' : s === 'reconnecting' ? 'warn' : 'bad';
@@ -172,16 +204,21 @@ export class GridView {
   private addCard(row: ScreenerRow): void {
     const card = new GridCard(row, this.tf, {
       onExpand: (symbol, tf) => this.deps.onExpand(symbol, tf),
-      onTfChange: (c) => this.track(c.symbol, this.visible.has(c.symbol)),
+      onTfChange: (c) => {
+        this.track(c.symbol, this.visible.has(c.symbol));
+        this.badgeOf(c);
+      },
     });
     this.cards.set(row.symbol, card);
+    this.badgeOf(card);
     this.cells.append(card.el);
     this.observer.observe(card.el);
   }
 
   /** Moves card elements into the sorted order; elements already in place are not touched. */
   private reorder(): void {
-    const order = sortForGrid(this.rows, this.sort);
+    const withSetup = new Set(this.setupsTf === this.tf ? this.setups.keys() : []);
+    const order = sortForGrid(this.rows, this.sort, withSetup);
     let prev: Element | null = null;
     for (const r of order) {
       const el = this.cards.get(r.symbol)?.el;
@@ -226,6 +263,8 @@ export class GridView {
       card.setTf(tf);
       if (this.shown) this.track(card.symbol, this.visible.has(card.symbol));
     }
+    this.deps.sendScan(tf, this.scanTol, this.scanStop);
+    this.applySetups();
   }
 
   private markBar(): void {

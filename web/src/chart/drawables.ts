@@ -1,13 +1,14 @@
-import type { Level, Markup } from '@sm/shared';
+import type { BreakoutSetup, Level, Markup } from '@sm/shared';
 
-export type LayerId = 'fib';
+export type LayerId = 'fib' | 'breakout';
 
 /** The optional layers; breakout levels, squeezes and liquidity are always on. */
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'fib', label: 'Фибо' },
+  { id: 'breakout', label: 'Пробой' },
 ];
 
-export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(['fib']);
+export const DEFAULT_LAYERS: ReadonlySet<LayerId> = new Set(['fib', 'breakout']);
 
 export interface Point {
   time: number;
@@ -45,6 +46,8 @@ const SUPPORT: RGB = [128, 203, 196];
 const GOLD: RGB = [255, 213, 79];
 const SQUEEZE: RGB = [79, 195, 247];
 const LIQ: RGB = [179, 157, 219];
+const BUY: RGB = [38, 166, 154];
+const SELL: RGB = [239, 83, 80];
 
 const rgba = ([r, g, b]: RGB, a: number) => `rgba(${r},${g},${b},${+a.toFixed(4)})`;
 const fmtPrice = (p: number) => String(Number(p.toPrecision(6)));
@@ -108,6 +111,8 @@ export function markupToDrawables(m: Markup, layers: ReadonlySet<LayerId>, ctx: 
     });
   }
 
+  if (layers.has('breakout')) for (const s of m.setups) out.push(...setupDrawables(s));
+
   for (const l of m.levels) {
     const wedge = squeezeWedge(l, ctx);
     if (wedge) out.push(wedge);
@@ -170,4 +175,22 @@ export function hitTest(d: readonly Drawable[], time: number, price: number, pri
     if (x.kind === 'rect' ? price >= x.bottom && price <= x.top : Math.abs(price - x.price) <= 4 * pricePerPixel) return x;
   }
   return undefined;
+}
+
+/** A breakout setup: a marker on the bar where it came together, the entry, stop and take lines to the right edge. */
+function setupDrawables(s: BreakoutSetup): Drawable[] {
+  const up = s.dir === 'up';
+  const rgb = up ? BUY : SELL;
+  const why = [
+    `Пробой ${up ? 'вверх' : 'вниз'} уровня ${fmtPrice(s.level)}${s.strong ? ' (сильный)' : ''}`,
+    `${s.technicalStop ? 'технический' : 'расчётный'} стоп, риск ${fmtPrice(s.risk)}`,
+    ...s.reasons,
+  ].join(' · ');
+  const entryLabel = `${s.status === 'triggered' ? 'сработал · ' : ''}вход ${fmtPrice(s.entry)} · 1:3`;
+  return [
+    { kind: 'marker', time: s.time, position: up ? 'below' : 'above', text: `Пробой ${up ? '↑' : '↓'}`, color: rgba(rgb, 1), tooltip: why },
+    { kind: 'segment', t1: s.time, t2: null, price: s.entry, color: rgba(rgb, 0.95), width: 1.5, label: entryLabel, tooltip: why },
+    { kind: 'segment', t1: s.time, t2: null, price: s.stop, color: rgba(SELL, 0.9), dash: true, label: `SL ${fmtPrice(s.stop)}`, tooltip: `Стоп · ${why}` },
+    { kind: 'segment', t1: s.time, t2: null, price: s.take, color: rgba(BUY, 0.9), dash: true, label: `TP ${fmtPrice(s.take)}`, tooltip: `Тейк 1:3 · ${why}` },
+  ];
 }

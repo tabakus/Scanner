@@ -204,3 +204,7 @@ html, body {
   width: 56px; margin-left: 4px; padding: 2px 4px; background: var(--bg); color: var(--text);
   border: 1px solid var(--border); border-radius: 4px; font: inherit;
 }
+.grid-card-setups { display: flex; gap: 3px; }
+.grid-card-setup { font-size: 11px; padding: 0 5px; border-radius: 3px; white-space: nowrap; }
+.grid-card-setup.up { color: #26a69a; background: rgba(38, 166, 154, 0.15); }
+.grid-card-setup.down { color: #ef5350; background: rgba(239, 83, 80, 0.15); }
