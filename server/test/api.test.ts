@@ -1,6 +1,6 @@
 ﻿import { EventEmitter } from 'node:events';
 import { isHigherTf, type Candle, type ConnStatus, type ScreenerRow, type ServerMsg } from '@sm/shared';
-import { buildApi, clampTol } from '../src/api.ts';
+import { buildApi, clampStop, clampTol } from '../src/api.ts';
 import { ChartFeed } from '../src/chartFeed.ts';
 import { CandleStore } from '../src/store/candleStore.ts';
 import { BinanceRest } from '../src/binance/rest.ts';
@@ -89,7 +89,7 @@ test('status follows stream and rate limit', () => {
 test('returns markup with candles', async () => {
   const { app } = setup();
   const body = (await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m' })).json();
-  expect(Object.keys(body.markup).sort()).toEqual(['fib', 'levels', 'liquidity', 'swings']);
+  expect(Object.keys(body.markup).sort()).toEqual(['fib', 'levels', 'liquidity', 'setups', 'swings']);
 });
 
 test('chart loads tf, 4h and 1d', async () => {
@@ -417,7 +417,7 @@ test('markup pushes keep the subscription tol', async () => {
   const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
   const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
   const status = new StatusTracker(stream as never, { pausedUntil: 0 });
-  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null }));
+  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null, setups: [] }));
   const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), analyze });
   await app.ready();
   const msgs: ServerMsg[] = [];
@@ -427,6 +427,53 @@ test('markup pushes keep the subscription tol', async () => {
   stream.emit('kline', { symbol: 'BTCUSDT', tf: '5m', candle: bar(300_000) });
   await vi.waitFor(() => expect(msgs.some((m) => m.type === 'markup')).toBe(true));
   expect(analyze.mock.calls.at(-1)![3]).toMatchObject({ tolPct: 0.3 });
+  ws.terminate();
+  await app.close();
+});
+
+test('stop is clamped', () => {
+  expect(clampStop(undefined)).toBe(0.2);
+  expect(clampStop('x')).toBe(0.2);
+  expect(clampStop(0.01)).toBe(0.2);
+  expect(clampStop(3)).toBe(0.2);
+  expect(clampStop('0.5')).toBe(0.5);
+  expect(clampStop(2)).toBe(2);
+});
+
+test('chart stop reaches analyze', async () => {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0), bar(60_000)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const analyze = vi.fn((..._args: unknown[]) => ({ swings: [], liquidity: [], levels: [], fib: null, setups: [] }));
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), analyze });
+  await app.inject({ url: '/api/chart?symbol=BTCUSDT&tf=15m&stop=0.4' });
+  expect(analyze.mock.calls.at(-1)![3]).toMatchObject({ stopPct: 0.4 });
+});
+
+class FakeScanner extends EventEmitter {
+  current = { tf: '5m' as const, items: [{ symbol: 'BTCUSDT', dir: 'up' as const, status: 'waiting' as const }] };
+  configure = vi.fn();
+}
+
+test('setups are sent on connect and on update; gridScan configures the scanner', async () => {
+  const stream = new FakeStream();
+  const rest = { fetchKlines: vi.fn(async () => [bar(0)]) };
+  const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const scanner = new FakeScanner();
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), scanner });
+  await app.ready();
+  const msgs: ServerMsg[] = [];
+  const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+  await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'setups', ...scanner.current }));
+  scanner.emit('update', { tf: '5m', items: [] });
+  await vi.waitFor(() => expect(msgs).toContainEqual({ type: 'setups', tf: '5m', items: [] }));
+  ws.send(JSON.stringify({ type: 'gridScan', tf: '15m', tol: 0.1, stop: 9 }));
+  await vi.waitFor(() => expect(scanner.configure).toHaveBeenCalledWith({ tf: '15m', tol: 0.1, stop: 0.2 }));
+  ws.send(JSON.stringify({ type: 'gridScan', tf: '2h' }));
+  await new Promise((r) => setTimeout(r, 30));
+  expect(scanner.configure).toHaveBeenCalledTimes(1);
   ws.terminate();
   await app.close();
 });

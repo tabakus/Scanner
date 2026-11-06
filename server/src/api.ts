@@ -11,6 +11,7 @@ import {
 } from '@sm/shared';
 import type { ChartFeed } from './chartFeed.ts';
 import type { KlineEvent } from './binance/stream.ts';
+import type { ScanConfig, ScanResult } from './setupScanner.ts';
 import type { StatusTracker } from './status.ts';
 
 /** Screener rows go to each browser at most this often. */
@@ -24,6 +25,10 @@ const MAX_MINIS = 24;
 const TOL_DEFAULT = 0.05;
 const TOL_MIN = 0.01;
 const TOL_MAX = 0.5;
+/** Calculated setup stop accepted from the chart, percent of the price. */
+const STOP_DEFAULT = 0.2;
+const STOP_MIN = 0.05;
+const STOP_MAX = 2;
 
 export interface ApiDeps {
   feed: ChartFeed;
@@ -34,9 +39,19 @@ export interface ApiDeps {
   screenerThrottleMs?: number;
   /** Markup builder (the core one by default; tests pass a spy). */
   analyze?: typeof coreAnalyze;
+  /** Breakout setups of the listed coins on the grid timeframe. */
+  scanner?: ScannerSource;
 }
 
 /** What the API needs from the screener. */
+/** What the API needs from the setup scanner. */
+export interface ScannerSource {
+  readonly current: ScanResult;
+  configure(cfg: ScanConfig): void;
+  on(event: 'update', cb: (r: ScanResult) => void): unknown;
+  off(event: 'update', cb: (r: ScanResult) => void): unknown;
+}
+
 export interface ScreenerSource {
   readonly rows: ScreenerRow[];
   on(event: 'update', cb: (rows: ScreenerRow[]) => void): unknown;
@@ -48,12 +63,20 @@ interface ChartKey {
   tf: Timeframe;
   /** Level touch tolerance, percent of the price. */
   tol: number;
+  /** Calculated setup stop, percent of the price. */
+  stop: number;
 }
 
 /** Touch tolerance from a request: a number in 0.01–0.5, otherwise the default 0.05. */
 export function clampTol(v: unknown): number {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
   return Number.isFinite(n) && n >= TOL_MIN && n <= TOL_MAX ? n : TOL_DEFAULT;
+}
+
+/** Setup stop from a request: a number in 0.05–2, otherwise the default 0.2. */
+export function clampStop(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= STOP_MIN && n <= STOP_MAX ? n : STOP_DEFAULT;
 }
 
 export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): FastifyInstance {
@@ -63,11 +86,11 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
   const analyze = deps.analyze ?? coreAnalyze;
 
   /** Normalises and validates a chart request; returns an error message or the key. */
-  const parse = (symbol: unknown, tf: unknown, tol?: unknown): ChartKey | string => {
+  const parse = (symbol: unknown, tf: unknown, tol?: unknown, stop?: unknown): ChartKey | string => {
     if (!isTimeframe(tf)) return `unknown timeframe: ${String(tf)}`;
     const s = typeof symbol === 'string' ? symbol.toUpperCase() : '';
     if (!deps.symbols().has(s)) return `unknown symbol: ${String(symbol)}`;
-    return { symbol: s, tf, tol: clampTol(tol) };
+    return { symbol: s, tf, tol: clampTol(tol), stop: clampStop(stop) };
   };
 
   /** Feed pairs a chart needs: its timeframe plus 4h and 1d for the strong levels. */
@@ -94,12 +117,13 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
       daily: feed.candles(k.symbol, '1d'),
       h4: feed.candles(k.symbol, '4h'),
       tolPct: k.tol,
+      stopPct: k.stop,
     }),
   });
 
   app.get('/api/chart', async (req, reply) => {
-    const q = req.query as { symbol?: string; tf?: string; tol?: string };
-    const k = parse(q.symbol, q.tf, q.tol);
+    const q = req.query as { symbol?: string; tf?: string; tol?: string; stop?: string };
+    const k = parse(q.symbol, q.tf, q.tol, q.stop);
     if (typeof k === 'string') return reply.code(400).send({ error: k });
     await load(k);
     try {
@@ -200,6 +224,11 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
           pendingRows = null;
         }, Math.max(wait, 0));
       };
+      const onSetups = (r: ScanResult) => send({ type: 'setups', ...r });
+      if (deps.scanner) {
+        deps.scanner.on('update', onSetups);
+        onSetups(deps.scanner.current);
+      }
       if (deps.screener) {
         deps.screener.on('update', onScreener);
         sendScreener(deps.screener.rows);
@@ -219,8 +248,12 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         }
         if (msg.type === 'unsubscribeChart') return unsubscribe();
         if (msg.type === 'subscribeMinis') return setMinis(msg.pairs);
+        if (msg.type === 'gridScan') {
+          if (isTimeframe(msg.tf)) deps.scanner?.configure({ tf: msg.tf, tol: clampTol(msg.tol), stop: clampStop(msg.stop) });
+          return;
+        }
         if (msg.type !== 'subscribeChart') return;
-        const k = parse(msg.symbol, msg.tf, msg.tol);
+        const k = parse(msg.symbol, msg.tf, msg.tol, msg.stop);
         if (typeof k === 'string') return;
         unsubscribe();
         current = k;
@@ -239,6 +272,7 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         setMinis([]);
         if (screenerTimer) clearTimeout(screenerTimer);
         deps.screener?.off('update', onScreener);
+        deps.scanner?.off('update', onSetups);
         feed.off('bar', onBar);
         feed.off('reset', onReset);
         deps.status.off('change', onStatus);
