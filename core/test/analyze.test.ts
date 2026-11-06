@@ -122,3 +122,39 @@ test('smoke on real fixtures', () => {
     expect(m.swings.every((s) => !('index' in s))).toBe(true);
   }
 });
+
+/** A reversal high at 100, two later touches of it, then small bars squeezing up to it. */
+function breakoutChart(): Candle[] {
+  const rows: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < 16; i++) rows.push(i % 2 ? [90, 91.5, 89.5, 91] : [91, 91.6, 89.6, 90]);
+  for (const c of [92, 94, 96, 98]) rows.push([c - 1.5, c + 0.5, c - 2, c]);
+  rows.push([98, 100, 97.5, 98.5]); // reversal high 100
+  for (const c of [96.5, 94.5, 93, 92.5, 93.5, 95, 96.5, 98]) rows.push([c + 1, c + 1.5, c - 0.5, c]);
+  rows.push([98, 99.98, 97.8, 98.6]); // touch
+  for (const c of [97, 96, 95.5, 96.5, 97.5]) rows.push([c + 1, c + 1.2, c - 0.5, c]);
+  rows.push([97.5, 100.03, 97.4, 98.8]); // touch
+  for (const c of [98, 98.2, 98.4, 98.6, 98.8, 99, 99.2, 99.4, 99.6, 99.75]) rows.push([c - 0.2, c + 0.15, c - 0.25, c]);
+  return bars(rows, 300_000);
+}
+
+test('analyze returns setups (none on flat data)', () => {
+  expect(analyze(bars(Array.from({ length: 300 }, () => [100, 100, 100, 100])), '1m').setups).toEqual([]);
+  const m = analyze(breakoutChart(), '5m', undefined, { stopPct: 0.5 });
+  expect(m.setups).toHaveLength(1);
+  expect(m.setups[0].dir).toBe('up');
+  expect(m.setups[0].level).toBeCloseTo(100, 1);
+});
+
+test('stopPct changes the setup risk', () => {
+  const [a] = analyze(breakoutChart(), '5m', undefined, { stopPct: 0.5 }).setups;
+  const [b] = analyze(breakoutChart(), '5m', undefined, { stopPct: 0.4 }).setups;
+  expect(a.risk).not.toBeCloseTo(b.risk);
+});
+
+test('setups on real fixtures are finite', () => {
+  for (const [file, tf] of [['BTCUSDT-15m.json', '15m'], ['ETHUSDT-5m.json', '5m'], ['SOLUSDT-1h.json', '1h'], ['XRPUSDT-4h.json', '4h']] as const) {
+    const m = analyze(load(file), tf);
+    expect(allNumbers(m.setups).every(Number.isFinite)).toBe(true);
+    expect(m.setups.length).toBeLessThanOrEqual(2);
+  }
+});

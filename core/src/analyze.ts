@@ -1,6 +1,7 @@
 import { tfToMs, type Candle, type Markup, type SwingPoint, type Timeframe } from '@sm/shared';
 import { atr } from './atr.ts';
 import { buildFib, findRetest } from './fib.ts';
+import { findBreakoutSetups } from './gerchik/breakoutSetup.ts';
 import { findGerchikLevels } from './gerchik/findLevels.ts';
 import { mergeStrong, selectLevels } from './gerchik/selectLevels.ts';
 import { findLiquidity } from './liquidity.ts';
@@ -14,6 +15,8 @@ export interface AnalysisContext {
   daily?: readonly Candle[];
   h4?: readonly Candle[];
   tolPct?: number;
+  /** Calculated stop of breakout setups, percent of the level price. */
+  stopPct?: number;
 }
 
 /**
@@ -55,6 +58,9 @@ export function analyze(
     liquidity,
     levels,
     fib,
+    setups: findBreakoutSetups(closed, levels, working.broken, {
+      stopPct: ctx.stopPct ?? s.setupStopPct, tolPct, daily: ctx.daily, atrPeriod: s.atrPeriod,
+    }),
   };
 }
 

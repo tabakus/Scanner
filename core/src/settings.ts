@@ -10,6 +10,8 @@ export interface AnalysisSettings {
   /** Levels by the book; `tolPct` is the default touch tolerance (the chart may pass its own). */
   gerchik: GerchikOpts;
   squeeze: SqueezeOpts;
+  /** Default calculated stop of breakout setups, percent of the price (the chart may pass its own). */
+  setupStopPct: number;
   /** Swing size used to spot squeezes (finer than the internal structure so triangles show sooner). */
   squeezeSwingN: number;
   /** Expected pullback zone as retracement ratios of the impulse. */
@@ -28,6 +30,7 @@ export const DEFAULT_ANALYSIS: AnalysisSettings = {
   eqTolAtr: 0.1,
   gerchik: { tolPct: 0.05, fractalN: 2, breakAwayAtr: 1.5, paranormalAtr: 2, nearMult: 3, atrPeriod: 14 },
   squeeze: { bars: 60, minSwings: 2, distAtr: 1.5, recentBars: 20, minTouches: 3 },
+  setupStopPct: 0.2,
   squeezeSwingN: 2,
   fibCorrection: [0.382, 0.618],
   fibMinImpulseAtr: 3,

@@ -61,7 +61,7 @@ export function findGerchikLevels(
   candles: readonly Candle[],
   tf: Timeframe,
   opts: GerchikOpts,
-): { live: Level[]; brokenPrices: number[] } {
+): { live: Level[]; brokenPrices: number[]; broken: { level: Level; brokenTime: number }[] } {
   const atrValues = atr(candles, opts.atrPeriod);
   const atrAt = (i: number) => {
     for (let k = i; k >= 0; k--) if (Number.isFinite(atrValues[k])) return atrValues[k];
@@ -120,25 +120,30 @@ export function findGerchikLevels(
 
   const live: Level[] = [];
   const brokenPrices: number[] = [];
+  const broken: { level: Level; brokenTime: number }[] = [];
   for (const g of cands) {
     const t = tol(g.price);
     const first = scanLevel(candles, g.index, g.price, g.side, t, opts.nearMult);
-    let side = g.side;
-    let events: LevelEvents[] = [first];
-    if (first.brokenAt !== null) {
-      const flipped: Level['side'] = g.side === 'resistance' ? 'support' : 'resistance';
-      // A mirror needs the price to leave the level's zone on the other side first, then come back to it.
-      const left = leftZone(candles, first.brokenAt, g.price, flipped, t, opts.nearMult);
-      const after = left === null ? null : scanLevel(candles, left, g.price, flipped, t, opts.nearMult);
-      const held = after !== null && after.brokenAt === null && after.touches.length + after.nearTouches.length + after.falseBreaks.length > 0;
-      if (!held) {
-        brokenPrices.push(g.price);
-        continue;
-      }
-      g.kinds.add('зеркальный');
-      side = flipped;
-      events = [first, after!];
+    if (first.brokenAt === null) {
+      live.push(buildLevel(g, g.side, [first], t));
+      continue;
     }
+    const flipped: Level['side'] = g.side === 'resistance' ? 'support' : 'resistance';
+    // A mirror needs the price to leave the level's zone on the other side first, then come back to it.
+    const left = leftZone(candles, first.brokenAt, g.price, flipped, t, opts.nearMult);
+    const after = left === null ? null : scanLevel(candles, left, g.price, flipped, t, opts.nearMult);
+    const held = after !== null && after.brokenAt === null && after.touches.length + after.nearTouches.length + after.falseBreaks.length > 0;
+    if (!held) {
+      brokenPrices.push(g.price);
+      broken.push({ level: buildLevel(g, g.side, [first], t), brokenTime: candles[first.brokenAt].time });
+      continue;
+    }
+    g.kinds.add('зеркальный');
+    live.push(buildLevel(g, flipped, [first, after!], t));
+  }
+  return { live: clusterLevels(live, opts.tolPct), brokenPrices, broken };
+
+  function buildLevel(g: Candidate, side: Level['side'], events: LevelEvents[], t: number): Level {
     const sum = (k: 'touches' | 'nearTouches' | 'falseBreaks') => events.reduce((s, e) => s + e[k].length, 0);
     const kind = KIND_ORDER.find((k) => g.kinds.has(k))!;
     const origin = candles[g.index];
@@ -149,7 +154,7 @@ export function findGerchikLevels(
     const nearTouches = sum('nearTouches');
     const falseBreaks = sum('falseBreaks');
     const lastIdx = Math.max(g.index, ...events.flatMap((e) => [...e.touches, ...e.nearTouches, ...e.falseBreaks]));
-    live.push({
+    return {
       price: g.price,
       side,
       touches,
@@ -164,9 +169,8 @@ export function findGerchikLevels(
       strong: false,
       round,
       tags: [...KIND_ORDER.filter((k) => k !== kind && g.kinds.has(k)), ...(round ? ['круглый'] : [])],
-    });
+    };
   }
-  return { live: clusterLevels(live, opts.tolPct), brokenPrices };
 }
 
 /**
