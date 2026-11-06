@@ -76,4 +76,25 @@ export interface Markup {
   liquidity: LiquidityPool[];
   levels: Level[];
   fib: FibGrid | null;
+  /** Breakout setups by the book (at most one per direction). */
+  setups: BreakoutSetup[];
+}
+
+/** A breakout of a level being prepared by the book: the trade plan (analysis, not advice). */
+export interface BreakoutSetup {
+  dir: 'up' | 'down';
+  /** waiting: entry not reached yet; triggered: price went through the entry, stop and take not hit yet. */
+  status: 'waiting' | 'triggered';
+  level: number;
+  levelKind: LevelKind;
+  strong: boolean;
+  /** Open time of the bar where the setup came together. */
+  time: number;
+  entry: number;
+  stop: number;
+  take: number;
+  risk: number;
+  technicalStop: boolean;
+  /** Conditions met and supporting signs, for the tooltip. */
+  reasons: string[];
 }
