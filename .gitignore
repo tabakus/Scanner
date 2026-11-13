@@ -7,5 +7,10 @@ logs/
 
 graphify-out/
 
+# trader-skill working folder (personal config, portfolio, state)
+trader/
+
 # Vite dependency cache
 .vite/
+tester/data/
+tester/report.html
