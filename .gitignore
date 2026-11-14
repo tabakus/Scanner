@@ -14,3 +14,4 @@ trader/
 .vite/
 tester/data/
 tester/report.html
+tester/report-bingx.html

@@ -5,13 +5,14 @@
 // Options: --algo own|base  --top N  --k N  --looks 14,30,90  --every 7  --cost 0.001  --vol 0.2  --from 2020-07-01  --split 2024-01-01  --deposit 1000  --grid
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULTS, DIR, buildData, dayIdx, dayStr, pct, portfolio, readBundle, simulateAccount, stats, type Algo, type Params, type Stat } from './engine.mts';
+import { DEFAULTS, DIR, EXCHANGE, buildData, dayIdx, dayStr, pct, portfolio, readBundle, simulateAccount, stats, type Algo, type Params, type Stat } from './engine.mts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const P: Params = { ...DEFAULTS, top: Number(arg('top') ?? DEFAULTS.top), k: Number(arg('k') ?? DEFAULTS.k), looks: (arg('looks') ?? DEFAULTS.looks.join(',')).split(',').map(Number), every: Number(arg('every') ?? DEFAULTS.every), cost: Number(arg('cost') ?? DEFAULTS.cost), vol: Number(arg('vol') ?? DEFAULTS.vol) };
 const ALGO = (arg('algo') ?? 'own') as Algo, OTHER: Algo = ALGO === 'own' ? 'base' : 'own', MIN_TRADE = 5;
 const NAME: Record<Algo, string> = { own: 'Сила на единицу риска + тренд', base: 'Сильные монеты против слабых' };
-const FROM = arg('from') ?? '2020-07-01', SPLIT = arg('split') ?? '2024-01-01', DEPOSIT = Number(arg('deposit') ?? 1000), GRID = process.argv.includes('--grid');
+const FROM = arg('from') ?? (EXCHANGE === 'bingx' ? '2021-10-01' : '2020-07-01'),   // BingX daily history starts in 2021-05
+     EXN = EXCHANGE === 'bingx' ? 'BingX' : 'Binance', SPLIT = arg('split') ?? '2024-01-01', DEPOSIT = Number(arg('deposit') ?? 1000), GRID = process.argv.includes('--grid');
 
 const bundle = readBundle(), d = buildData(bundle), last = d.nd - 2; // the last day has no next open yet
 const a0 = dayIdx(FROM), sp = dayIdx(SPLIT);
@@ -22,7 +23,7 @@ const BA = stats(rb, a0, sp - 1), BB = stats(rb, sp, last);
 
 const line = (name: string, s: Stat) => `${name.padEnd(40)} Шарп ${s.sharpe.toFixed(2).padStart(5)}  ${pct(s.cagr).padStart(5)} в год  просадка ${(100 * s.dd).toFixed(0).padStart(2)}%  месяцев в плюсе ${s.monthsUp} из ${s.months}`;
 console.log(`Алгоритм: ${NAME[ALGO]}`);
-console.log(`Данные: ${bundle.coins.length} монет, ${dayStr(0)} .. ${dayStr(last)} (собраны ${bundle.built})`);
+console.log(`Данные ${EXN}: ${bundle.coins.length} монет, ${dayStr(0)} .. ${dayStr(last)} (собраны ${bundle.built})`);
 console.log(`Настройки: топ-${P.top} по объёму, по ${P.k} сильных и слабых, сила за ${P.looks.join(' / ')} дн., пересмотр раз в ${P.every} дн., издержки ${(100 * P.cost).toFixed(2)}%, целевая волатильность ${100 * P.vol}%\n`);
 console.log(line(`Основной период ${FROM} .. ${dayStr(sp - 1)}`, base.A)); console.log(line(`Проверочный ${SPLIT} .. ${dayStr(last)}`, base.B)); console.log(line('Весь период', base.ALL));
 if (base.x.parts.length > 1) for (const part of base.x.parts) console.log(`   ${part.name.padEnd(37)} Шарп ${stats(part.r, a0, sp - 1).sharpe.toFixed(2)} / ${stats(part.r, sp, last).sharpe.toFixed(2)}`);
@@ -121,7 +122,7 @@ svg{width:100%;height:auto;display:block}.grid{stroke:var(--line)}.ax{fill:var(-
 ul{margin:6px 0;padding-left:20px}li{margin:4px 0}
 </style><main>
 <h1>${NAME[ALGO]}</h1>
-<p class="sub">Бэктест на данных Binance: ${bundle.coins.length} фьючерсов, включая исчезнувшие, ${dayStr(a0)} – ${dayStr(last)}. После комиссий, проскальзывания и фандинга.</p>
+<p class="sub">Бэктест на данных ${EXN}: ${bundle.coins.length} фьючерсов${EXCHANGE === 'bingx' ? ' (без исчезнувших: BingX их не отдаёт)' : ', включая исчезнувшие'}, ${dayStr(a0)} – ${dayStr(last)}. После комиссий, проскальзывания и фандинга.</p>
 <div class="cards">${card(`Основной период · ${FROM} – ${dayStr(sp - 1)}`, base.A, BA)}${card(`Проверочный период · ${SPLIT} – ${dayStr(last)}`, base.B, BB)}</div>
 <h2>Рост счёта</h2><div class="panel">${svg}<div class="legend"><span><i style="background:var(--accent)"></i>${NAME[ALGO]}</span><span><i style="background:var(--other)"></i>${NAME[OTHER]}</span><span><i style="background:var(--btc)"></i>держать BTC</span><span>шкала логарифмическая; ×2 — счёт удвоился</span></div></div>
 <p class="sub" style="margin-top:10px">Счёт $${DEPOSIT} с ${FROM}: <b>$${eq.toFixed(0)}</b>. Только за проверочный период: <b>$${eqB.toFixed(0)}</b>.</p>
@@ -140,5 +141,5 @@ ${grid.map((g) => `<h2>Устойчивость: ${g.title}</h2><div class="pane
 </ul></div>
 <p class="sub" style="margin-top:14px">Шарп — доходность на единицу риска; выше 1 считается хорошим. Улучшения алгоритма выбирались на этой же истории, поэтому вживую результат, скорее всего, будет слабее. Прошлый результат не гарантирует будущего.</p>
 </main></html>`;
-writeFileSync(join(DIR, 'report.html'), html);
-console.log(`\nОтчёт: tester/report.html`);
+writeFileSync(join(DIR, EXCHANGE === 'bingx' ? 'report-bingx.html' : 'report.html'), html);
+console.log(`\nОтчёт: tester/${EXCHANGE === 'bingx' ? 'report-bingx.html' : 'report.html'}`);

@@ -16,20 +16,35 @@
 //   signal from data through the close of day t-1, trade at the open of day t (00:00 UTC), return of day t = open(t) -> open(t+1)
 //   cost COST on every change of position (fee + slippage), real funding on the held position
 //   the whole portfolio is scaled to VOL yearly volatility by its own trailing 60-day volatility, gross exposure <= MAXLEV
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const DIR = dirname(fileURLToPath(import.meta.url));
-export const BUNDLE = join(DIR, 'data', 'daily.json.gz');
+// Data source: EXCHANGE=binance (default) or EXCHANGE=bingx. Each exchange has its own daily bundle.
+// BingX: prices, candles and funding come from BingX, but which coins are liquid (the top-30 of part A and the liquid set of the
+// trend part) is judged by Binance volumes (VOLSRC=binance, the default): BingX volume leaders differ from the market's and made
+// part A much weaker (2024–26 Sharpe 0.77 vs 1.64 with Binance volumes, same BingX prices). Coins without Binance volume are
+// never selected. VOLSRC=bingx uses BingX's own volumes: the 140 coins with the largest 30-day volume, at least $1M a day.
+export const EXCHANGE = (process.env.EXCHANGE ?? 'binance') as 'binance' | 'bingx';
+export const VOLSRC = (EXCHANGE === 'bingx' ? process.env.VOLSRC ?? 'binance' : 'own') as 'binance' | 'bingx' | 'own';
+export const bundlePath = (ex: 'binance' | 'bingx') => join(DIR, 'data', ex === 'bingx' ? 'daily-bingx.json.gz' : 'daily.json.gz');
+export const BUNDLE = bundlePath(EXCHANGE);
+let volCache: { mtime: number; m: Map<string, Map<number, number>> } | null = null;
+/** Binance daily quote volumes by symbol and day (re-read when the Binance bundle file changes). */
+export function binanceVolumes(): Map<string, Map<number, number>> {
+  const f = bundlePath('binance'), mtime = statSync(f).mtimeMs; if (volCache?.mtime === mtime) return volCache.m;
+  const b: Bundle = JSON.parse(gunzipSync(readFileSync(f)).toString('utf8')), m = new Map<string, Map<number, number>>();
+  for (const c of b.coins) m.set(c.s, new Map(c.d.map((d, j) => [d, c.v[j]]))); volCache = { mtime, m }; return m;
+}
 export const DAY = 86_400_000;
 export const D0 = Math.floor(Date.UTC(2020, 0, 1) / DAY); // first day of the grid
 export type Coin = { s: string; delisted: number; d: number[]; o: number[]; h: number[]; l: number[]; c: number[]; v: number[]; f: number[] };
 export type Bundle = { version: number; built: string; source: string; coins: Coin[] };
 export type Algo = 'base' | 'own';
-export type Params = { top: number; k: number; looks: number[]; every: number; cost: number; vol: number; maxLev: number; minVol: number; score?: 'raw' | 'risk' };
-export const DEFAULTS: Params = { top: 30, k: 5, looks: [14, 30, 90], every: 7, cost: 0.001, vol: 0.2, maxLev: 2, minVol: 20e6 };
+export type Params = { top: number; k: number; looks: number[]; every: number; cost: number; vol: number; maxLev: number; minVol: number; liqTop?: number; score?: 'raw' | 'risk' };
+export const DEFAULTS: Params = { top: 30, k: 5, looks: [14, 30, 90], every: 7, cost: 0.001, vol: 0.2, maxLev: 2, ...(VOLSRC === 'bingx' ? { minVol: 1e6, liqTop: 140 } : { minVol: 20e6 }) };
 export type Data = { syms: string[]; nd: number; O: Float64Array[]; H: Float64Array[]; L: Float64Array[]; C: Float64Array[]; V: Float64Array[]; F: Float64Array[]; ORET: Float64Array[]; top: (n: number, minVol: number) => Uint8Array[]; vol30: () => Float64Array[] };
 
 export const dayStr = (i: number) => new Date((D0 + i) * DAY).toISOString().slice(0, 10);
@@ -40,9 +55,11 @@ export const readBundle = (): Bundle => JSON.parse(gunzipSync(readFileSync(BUNDL
 export function buildData(b: Bundle, extra = 0): Data {
   let last = 0; for (const c of b.coins) last = Math.max(last, c.d[c.d.length - 1]);
   const nd = last - D0 + 1 + extra, syms: string[] = [], O: Float64Array[] = [], H: Float64Array[] = [], L: Float64Array[] = [], C: Float64Array[] = [], V: Float64Array[] = [], F: Float64Array[] = [], ORET: Float64Array[] = [];
+  const vm = VOLSRC === 'binance' ? binanceVolumes() : null;   // BingX prices, Binance volumes
   for (const c of b.coins) {
+    const bv = vm ? vm.get(c.s) : undefined;
     const o = new Float64Array(nd).fill(NaN), hi = new Float64Array(nd).fill(NaN), lo = new Float64Array(nd).fill(NaN), cl = new Float64Array(nd).fill(NaN), v = new Float64Array(nd).fill(NaN), f = new Float64Array(nd);
-    for (let j = 0; j < c.d.length; j++) { const i = c.d[j] - D0; if (i < 0 || i >= nd) continue; o[i] = c.o[j]; hi[i] = c.h[j]; lo[i] = c.l[j]; cl[i] = c.c[j]; v[i] = c.v[j]; f[i] = c.f[j] ?? 0; }
+    for (let j = 0; j < c.d.length; j++) { const i = c.d[j] - D0; if (i < 0 || i >= nd) continue; o[i] = c.o[j]; hi[i] = c.h[j]; lo[i] = c.l[j]; cl[i] = c.c[j]; v[i] = vm ? bv?.get(c.d[j]) ?? NaN : c.v[j]; f[i] = c.f[j] ?? 0; }
     const r = new Float64Array(nd).fill(NaN); for (let i = 0; i + 1 < nd; i++) if (o[i] > 0 && o[i + 1] > 0) r[i] = Math.min(1.5, Math.max(-0.6, o[i + 1] / o[i] - 1));
     syms.push(c.s); O.push(o); H.push(hi); L.push(lo); C.push(cl); V.push(v); F.push(f); ORET.push(r);
   }
@@ -116,7 +133,7 @@ export const pct = (x: number, d = 0) => `${x >= 0 ? '+' : '−'}${Math.abs(100 
 
 /** Daily trend engine: Donchian breakout positions (decided on the close of day t-1), weights inverse to 30-day volatility over all liquid coins. */
 export function trendWeights(d: Data, p: Params, nIn: number, nOut: number, short: boolean): Float64Array[] {
-  const n = d.syms.length, liq = d.top(1e9, p.minVol), vol = d.vol30(), W = d.syms.map(() => new Float64Array(d.nd)), sum = new Float64Array(d.nd);
+  const n = d.syms.length, liq = d.top(p.liqTop ?? 1e9, p.minVol), vol = d.vol30(), W = d.syms.map(() => new Float64Array(d.nd)), sum = new Float64Array(d.nd);
   for (let s = 0; s < n; s++) {
     const H = d.H[s], L = d.L[s], C = d.C[s]; let pos = 0;
     for (let t = 0; t < d.nd; t++) {

@@ -8,12 +8,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { DAY, DEFAULTS, DIR, buildData, dayStr, portfolio, readBundle, type Algo, type Bundle, type Params } from './engine.mts';
+import { DAY, DEFAULTS, DIR, EXCHANGE, VOLSRC, buildData, dayIdx, dayStr, portfolio, readBundle, simulateAccount, type Algo, type Bundle, type Data, type Params, type Portfolio } from './engine.mts';
 import { fillFunding, update } from './update.mts';
 
 const P: Params = { ...DEFAULTS, vol: Number(process.env.VOL ?? DEFAULTS.vol) }, DEPOSIT = Number(process.env.DEPOSIT ?? 1000), PORT = Number(process.env.PORT ?? 8791), MIN_TRADE = 5, ALGO = (process.env.ALGO ?? 'own') as Algo;
 const NAME: Record<Algo, string> = { own: 'Сила на единицу риска + тренд', base: 'Сильные монеты против слабых' };
-const STATE = join(DIR, 'data', 'paper.json');
+// EXCHANGE=bingx: data, prices and funding from BingX, separate paper account in paper-bingx.json
+const BX_MODE = EXCHANGE === 'bingx', EXNAME = BX_MODE ? 'BingX' : 'Binance';
+const STATE = join(DIR, 'data', BX_MODE ? 'paper-bingx.json' : 'paper.json');
 // opened: time of the first entry; realized / fees: P&L already booked on partial reductions and fees paid; size: largest notional held
 type Pos = { qty: number; entry: number; opened?: number; realized?: number; fees?: number; size?: number; funding?: number; bxAt?: number; bxSeen?: number[] };   // funding: received (+) / paid (−); bxAt: last BingX settlement booked
 type Closed = { s: string; side: number; opened: number; closed: number; entry: number; exit: number; size: number; pnl: number; fees: number; funding?: number; net: number };
@@ -37,10 +39,26 @@ if (!st.days) {   // first run with day records: rebuild them from the 15-minute
 const dayRec = (t: number) => (st.days![dkey(t)] ??= { eq: +equity().toFixed(2), trades: 0, fees: 0 });
 
 async function fetchPrices() {
-  try { const r = await fetch('https://fapi.binance.com/fapi/v1/ticker/price'); if (!r.ok) return; const a: any[] = await r.json(); prices = new Map(a.map((x) => [x.symbol, +x.price])); pricesAt = Date.now(); } catch { /* keep the old prices */ }
+  try {
+    if (BX_MODE) { const r = await fetch('https://open-api.bingx.com/openApi/swap/v2/quote/price'); if (!r.ok) return; const j: any = await r.json(); if (j.code !== 0 || !j.data?.length) return; prices = new Map(j.data.map((x: any) => [String(x.symbol).replace('-', ''), +x.price])); }
+    else { const r = await fetch('https://fapi.binance.com/fapi/v1/ticker/price'); if (!r.ok) return; const a: any[] = await r.json(); prices = new Map(a.map((x) => [x.symbol, +x.price])); }
+    pricesAt = Date.now();
+  } catch { /* keep the old prices */ }
+}
+// ---- forward check (stage 5 rules, note "A1 — правила проверки вперёд", written 2026-11-13 before the check started)
+const RULES = { corr: 0.9, gap30: 0.02, gapStop: 0.05, ddWarn: 0.2, ddStop: 0.25, r90Warn: -0.06, r90Stop: -0.2, r180: -0.05 };
+let replay = new Map<string, number>();   // UTC day -> return of the backtest account over the same day ("replay")
+function computeReplay(d: Data, pf: Portfolio) {
+  try {
+    const s0 = dayIdx(dkey(st.started)), end = d.nd - 2;   // end = yesterday; its open->open return uses yesterday's close as today's open
+    if (end < s0) return;
+    for (let s = 0; s < d.syms.length; s++) { const r = d.ORET[s]; if (!(r[end] === r[end]) && d.O[s][end] > 0 && d.C[s][end] > 0) r[end] = d.C[s][end] / d.O[s][end] - 1; }
+    const r = simulateAccount(d, (t) => pf.weightsAt(t), { deposit: st.deposit, minTrade: MIN_TRADE, cost: P.cost, from: s0, to: end }).r;
+    const m = new Map<string, number>(); for (let t = s0; t <= end; t++) m.set(dayStr(t), r[t]); replay = m;
+  } catch (e) { console.log(`сверка с бэктестом: ${(e as Error).message}`); }
 }
 function computeTarget(b: Bundle) {
-  const d = buildData(b, 1), pf = portfolio(d, P, ALGO, true), t = d.nd - 1; kNow = pf.scaleAt(t); dataDay = dayStr(t - 1); target = Object.fromEntries(pf.weightsAt(t));
+  const d = buildData(b, 1), pf = portfolio(d, P, ALGO, true), t = d.nd - 1; computeReplay(d, pf); kNow = pf.scaleAt(t); dataDay = dayStr(t - 1); target = Object.fromEntries(pf.weightsAt(t));
   return dayStr(t);
 }
 function rebalance(today: number) {
@@ -130,11 +148,15 @@ async function daily() {
   try {
     const today = Math.floor(Date.now() / DAY);
     if (st.day !== today || st.algo !== ALGO) {
-      log('обновляю дневные данные с Binance…'); const { bundle, lastDay } = await update({ log: (s) => console.log(s) });
+      log(`обновляю дневные данные с ${EXNAME}…`); const { bundle, lastDay } = await update({ log: (s) => console.log(s) });
+      if (VOLSRC === 'binance') {   // BingX prices, Binance volumes: the Binance candles of yesterday are needed too
+        const r2 = await update({ exchange: 'binance', log: (s) => console.log(s) });
+        if (r2.lastDay < today - 1) { log(`объёмы Binance по ${new Date(r2.lastDay * DAY).toISOString().slice(0, 10)} — вчерашняя свеча ещё не готова, повтор через минуту`); return; }
+      }
       if (lastDay < today - 1) { log(`данные по ${new Date(lastDay * DAY).toISOString().slice(0, 10)} — вчерашняя свеча ещё не готова, повтор через минуту`); return; }
       await settle(true);   // final run: missing BingX settlements are taken from Binance; the 00:00 settlement belongs to the positions held before the rebalance
       const forDay = computeTarget(bundle); await fetchPrices(); log(`целевой портфель на ${forDay}: ${Object.keys(target).length} монет`); rebalance(today);
-      fillFunding({ bundle, days: 3, log: (s) => console.log(s) }).catch((e) => console.log(`фандинг в данных: ${(e as Error).message}`));   // daily data: funding of the new day, in the background
+      fillFunding({ bundle, days: 3, log: (s) => console.log(s) }).then(() => { const d2 = buildData(bundle, 1); computeReplay(d2, portfolio(d2, P, ALGO, true)); }).catch((e) => console.log(`фандинг в данных: ${(e as Error).message}`));   // daily data: funding of the new day, in the background
     } else { if (!Object.keys(target).length) computeTarget(readBundle()); if (status.startsWith('запуск')) status = `портфель на сегодня пересмотрен, ${Object.keys(st.positions).length} позиций`; }
   } catch (e) { log(`ошибка: ${(e as Error).message}`); } finally { busy = false; }
 }
@@ -196,6 +218,28 @@ function page() {
   const coinRows = [...cm.values()].map((o) => ({ ...o, g: agg(o.a), tot: o.a.reduce((x, c) => x + c.net, 0) + o.open })).sort((a, b) => b.tot - a.tot);
   const coinMax = Math.max(0.01, ...coinRows.map((c) => Math.abs(c.tot)));
 
+  // ---- forward check
+  const startKey = dkey(st.started), ageD = (now - st.started) / DAY, todayKey = dkey(now);
+  const pairs = dayRows.filter((r) => r.k > startKey && r.k < todayKey && replay.has(r.k)).map((r) => [r.p / 100, replay.get(r.k)!] as [number, number]);
+  const cmean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+  const corrV = pairs.length >= 5 ? (() => { const x = pairs.map((p) => p[0]), y = pairs.map((p) => p[1]), mx = cmean(x), my = cmean(y); let c = 0, vx = 0, vy = 0; x.forEach((v, i) => { c += (v - mx) * (y[i] - my); vx += (v - mx) ** 2; vy += (y[i] - my) ** 2; }); return vx > 0 && vy > 0 ? c / Math.sqrt(vx * vy) : NaN; })() : NaN;
+  const cumP = pairs.reduce((a, p) => a * (1 + p[0]), 1) - 1, cumR = pairs.reduce((a, p) => a * (1 + p[1]), 1) - 1, gap = cumP - cumR, gapLim = RULES.gap30 * Math.max(1, pairs.length / 30);
+  let missed = 0; for (let t = Math.floor(st.started / DAY) + 1; t <= Math.floor(now / DAY); t++) { const k = dkey(t * DAY); if (!(days[k]?.trades > 0)) missed++; }
+  let peak = st.deposit, maxDD = 0; for (const [, v] of h) { peak = Math.max(peak, v); maxDD = Math.max(maxDD, 1 - v / peak); }
+  const ddNow = 1 - eq / peak, r90 = ageD >= 90 ? period(90 * DAY).p / 100 : NaN, r180 = ageD >= 180 ? period(180 * DAY).p / 100 : NaN;
+  type Chip = [string, string]; const OK: Chip = ['pos', 'в норме'], WAIT: Chip = ['', 'рано'];
+  const chip = ([c, t]: Chip) => `<span class="chip ${c}">${t}</span>`;
+  const pc = (x: number, dgt = 1) => (x === x ? pctS(100 * x, dgt) : '—');
+  const ruleRows: [string, string, string, Chip][] = [
+    ['Сверка с бэктестом: корреляция дневных результатов', corrV === corrV ? `${corrV.toFixed(2)} (${pairs.length} дн.)` : `${pairs.length} дн.`, `≥ ${RULES.corr} после 30 дней`, pairs.length < 30 ? WAIT : corrV >= RULES.corr ? OK : ['neg', 'СТОП: искать ошибку']],
+    ['Расхождение с бэктестом, накопленное', pairs.length ? `счёт ${pc(cumP, 2)} · бэктест ${pc(cumR, 2)} · разница ${pc(gap, 2)}` : 'нет полных дней', `≤ ${(100 * gapLim).toFixed(1)}% (2% за 30 дней); > 5% — стоп`, !pairs.length ? WAIT : Math.abs(gap) > RULES.gapStop ? ['neg', 'СТОП: искать ошибку'] : Math.abs(gap) > gapLim ? ['warn', 'флаг'] : OK],
+    ['Пропущенные ежедневные пересмотры', String(missed), '0', missed === 0 ? OK : missed === 1 ? ['warn', 'записать'] : ['neg', 'разобраться']],
+    ['Просадка от пика', `${(100 * ddNow).toFixed(1)}% (макс. ${(100 * maxDD).toFixed(1)}%)`, `на истории до 20%; стоп > ${100 * RULES.ddStop}%`, maxDD > RULES.ddStop ? ['neg', 'СТОП'] : maxDD > RULES.ddWarn ? ['warn', 'флаг'] : OK],
+    ['Результат за 90 дней', r90 === r90 ? pc(r90) : `через ${Math.ceil(90 - ageD)} дн.`, `флаг < ${100 * RULES.r90Warn}%, стоп < ${100 * RULES.r90Stop}%`, r90 !== r90 ? WAIT : r90 < RULES.r90Stop ? ['neg', 'СТОП'] : r90 < RULES.r90Warn ? ['warn', 'флаг'] : OK],
+    ['Результат за 180 дней', r180 === r180 ? pc(r180) : `через ${Math.ceil(180 - ageD)} дн.`, `пересмотр < ${100 * RULES.r180}%`, r180 !== r180 ? WAIT : r180 < RULES.r180 ? ['neg', 'пересмотр'] : OK],
+  ];
+  const cps: [number, string][] = [[30, 'проверка исполнения'], [90, 'решение о живом счёте'], [180, 'оценка результата']], nextCp = cps.find(([n]) => ageD < n);
+  const cpText = nextCp ? `следующая точка: ${nextCp[1]} — ${new Date(st.started + nextCp[0] * DAY).toLocaleDateString('ru')} (через ${Math.ceil(nextCp[0] - ageD)} дн.)` : 'все контрольные точки пройдены';
   const periodTiles = ([['За сутки', DAY, 'последние 24 часа'], ['За неделю', 7 * DAY, 'последние 7 дней'], ['За месяц', 30 * DAY, 'последние 30 дней']] as [string, number, string][])
     .map(([n, sp, note]) => { const r = period(sp); return `<div class="tile ${sg(r.d)}"><span class="lbl">${n}</span><div class="tv"><b class="${sg(r.d)}">${money(r.d)}</b><span class="chip ${sg(r.d)}">${pctS(r.p)}</span></div><span class="note">${r.full ? note : `с начала счёта · ${age}`}</span></div>`; }).join('');
   const lw = long + short > 0 ? (100 * long) / (long + short) : 50;
@@ -204,12 +248,12 @@ function page() {
   const data = JSON.stringify({ h, dep: st.deposit });
 
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30">
-<title>A1 — монитор</title>
+<title>A1 ${EXNAME} — монитор</title>
 <script>try{var t=localStorage.getItem('a1-theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <style>${CSS}</style></head><body><main>
 <header class="top">
-  <div><div class="eyebrow">A1 · бумажный счёт</div><h1>${NAME[ALGO]}</h1></div>
-  <div class="pills"><span class="pill ${fresh ? 'live' : 'stale'}"><i></i>${fresh ? 'цены Binance в реальном времени' : 'нет свежих цен'}</span><span class="pill">пересмотр через ${hh} ч ${mm} мин · 00:00 UTC</span><button class="pill btn" id="theme" title="Светлая / тёмная тема">◐</button></div>
+  <div><div class="eyebrow">A1 · бумажный счёт · ${EXNAME}</div><h1>${NAME[ALGO]}</h1></div>
+  <div class="pills"><span class="pill ${fresh ? 'live' : 'stale'}"><i></i>${fresh ? `цены ${EXNAME} в реальном времени` : 'нет свежих цен'}</span><span class="pill">пересмотр через ${hh} ч ${mm} мин · 00:00 UTC</span><button class="pill btn" id="theme" title="Светлая / тёмная тема">◐</button></div>
 </header>
 <p class="status">${status} · реальных ордеров нет</p>
 
@@ -221,6 +265,11 @@ function page() {
 </section>
 
 <section class="periods">${periodTiles}</section>
+
+<section class="panel"><div class="phead"><h2>Проверка вперёд <span class="chip">день ${Math.floor(ageD) + 1}</span></h2><span class="note">${cpText}</span></div>
+  <div class="scroll"><table class="rules"><tr><th>Правило</th><th>Сейчас</th><th>Порог</th><th>Статус</th></tr>
+  ${ruleRows.map(([a, b, c, st0]) => `<tr><td>${a}</td><td>${b}</td><td class="muted">${c}</td><td>${chip(st0)}</td></tr>`).join('')}</table></div>
+  <p class="note" style="margin:10px 0 0">Бэктест пересчитывается каждый день за те же дни на тех же правилах (счёт $${st.deposit}, сделки от $${MIN_TRADE}); первый неполный день счёта не сравнивается. Правила записаны 13.11.2026 до начала проверки и не меняются; плохой месяц сам по себе — не повод что-то менять.</p></section>
 
 <section class="row2">
   <div class="panel"><div class="phead"><h2>Счёт во времени <span id="rchg" class="chip"></span></h2><div class="seg" id="ranges"><button data-r="d">24 ч</button><button data-r="w">7 дн</button><button data-r="m">30 дн</button><button data-r="all">Всё</button></div></div>
@@ -236,8 +285,8 @@ function page() {
 
 <section class="panel"><div class="phead"><h2>Статистика</h2><div class="seg" data-tabs="stat"><button data-tab="d">По дням</button><button data-tab="m">По месяцам</button><button data-tab="c">По монетам</button></div></div>
   <div data-pane="stat" data-id="d">${bars(dayRows.slice(-60).map((r) => [r.k.slice(8, 10) + '.' + r.k.slice(5, 7), r.pnl, `${dayLabel(r.k)}: ${money(r.pnl)} (${pctS(r.p)})`]))}
-    <div class="scroll"><table><tr><th>День (UTC)</th><th>Счёт на конец</th><th>Результат</th><th>%</th><th>Сделок</th><th>Комиссии</th><th>Фандинг</th><th>Прибыльных закрыто</th><th>Убыточных закрыто</th></tr>
-    ${dayRows.slice(-90).reverse().map((r) => `<tr><td>${dayLabel(r.k)}${r.k === dkey(now) ? ' <span class="chip">сегодня</span>' : ''}</td><td>${usd(r.end)}</td><td class="${sg(r.pnl)}">${money(r.pnl)}</td><td class="${sg(r.pnl)}">${pctS(r.p)}</td><td>${r.trades}</td><td>${usd(r.fees)}</td><td class="${sg(r.fund)}">${money(r.fund)}</td>${wl(r.a)}</tr>`).join('')}</table></div></div>
+    <div class="scroll"><table><tr><th>День (UTC)</th><th>Счёт на конец</th><th>Результат</th><th>%</th><th>Бэктест, %</th><th>Сделок</th><th>Комиссии</th><th>Фандинг</th><th>Прибыльных закрыто</th><th>Убыточных закрыто</th></tr>
+    ${dayRows.slice(-90).reverse().map((r) => `<tr><td>${dayLabel(r.k)}${r.k === dkey(now) ? ' <span class="chip">сегодня</span>' : ''}</td><td>${usd(r.end)}</td><td class="${sg(r.pnl)}">${money(r.pnl)}</td><td class="${sg(r.pnl)}">${pctS(r.p)}</td><td class="muted">${replay.has(r.k) && r.k > dkey(st.started) ? pctS(100 * replay.get(r.k)!) : '—'}</td><td>${r.trades}</td><td>${usd(r.fees)}</td><td class="${sg(r.fund)}">${money(r.fund)}</td>${wl(r.a)}</tr>`).join('')}</table></div></div>
   <div data-pane="stat" data-id="m" hidden>${bars(monRows.map((r) => [monLabel(r.k).slice(0, 3) + ' ' + r.k.slice(2, 4), r.pnl, `${monLabel(r.k)}: ${money(r.pnl)} (${pctS(r.p)})`]))}
     <div class="scroll"><table><tr><th>Месяц</th><th>Дней</th><th>Дней в плюсе</th><th>Счёт на конец</th><th>Результат</th><th>%</th><th>Сделок</th><th>Комиссии</th><th>Фандинг</th><th>Прибыльных закрыто</th><th>Убыточных закрыто</th></tr>
     ${[...monRows].reverse().map((r) => `<tr><td>${monLabel(r.k)}</td><td>${r.n}</td><td>${r.up}</td><td>${usd(r.end)}</td><td class="${sg(r.pnl)}">${money(r.pnl)}</td><td class="${sg(r.pnl)}">${pctS(r.p)}</td><td>${r.trades}</td><td>${usd(r.fees)}</td><td class="${sg(r.fund)}">${money(r.fund)}</td>${wl(r.a)}</tr>`).join('')}</table></div></div>
@@ -254,7 +303,7 @@ function page() {
   <div class="scroll"><table><tr><th>Монета</th><th>Сторона</th><th>Открыта (UTC)</th><th>Закрыта (UTC)</th><th>Вход</th><th>Выход</th><th>Макс. объём</th><th>Результат</th><th>%</th></tr>
   ${cl.slice(0, 100).map((c) => { const p = c.size > 0 ? pct(c.net, c.size) : 0; return `<tr><td><b>${coin(c.s)}</b></td><td>${side(c.side)}</td><td>${dt(c.opened)}</td><td>${dt(c.closed)}</td><td>${c.entry.toPrecision(5)}</td><td>${c.exit.toPrecision(5)}</td><td>${usd(c.size, 0)}</td><td class="${sg(c.net)}">${money(c.net)}</td><td class="${sg(c.net)}">${pbar(p)}${pctS(p, 1)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">закрытых позиций пока нет — первые появятся при пересмотре портфеля в 00:00 UTC</td></tr>'}</table></div></section>
 
-<p class="foot">Портфель считается по дневным данным до закрытия ${dataDay}. Сделки меньше $${MIN_TRADE} пропускаются, поэтому открыта только часть целевого портфеля. Комиссия и проскальзывание 0.1% на сделку учтены; фандинг начисляется по фактическим выплатам BingX (для монет, которых нет на BingX, — по Binance). Дни считаются по UTC. На истории алгоритм в плюсе примерно в двух месяцах из трёх, а просадки длились до года и дольше: один день или неделя ничего не показывают.</p>
+<p class="foot">Портфель считается по дневным данным до закрытия ${dataDay}. Сделки меньше $${MIN_TRADE} пропускаются, поэтому открыта только часть целевого портфеля. Комиссия и проскальзывание 0.1% на сделку учтены; ${BX_MODE ? 'данные, цены и фандинг — BingX; фандинг начисляется по фактическим выплатам BingX.' : 'фандинг начисляется по фактическим выплатам BingX (для монет, которых нет на BingX, — по Binance).'} Дни считаются по UTC. На истории алгоритм в плюсе примерно в двух месяцах из трёх, а просадки длились до года и дольше: один день или неделя ничего не показывают.</p>
 </main>
 <script id="data" type="application/json">${data}</script>
 <script>${CLIENT}</script></body></html>`;
@@ -315,6 +364,7 @@ tbody tr:hover td,table tr:hover td{background:var(--panel2)}
 .bpos{fill:var(--pos)}.bneg{fill:var(--neg)}.bpos:hover,.bneg:hover{opacity:.75}
 .tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12.5px;box-shadow:0 4px 14px rgba(0,0,0,.15);white-space:nowrap}
 .foot{color:var(--muted);font-size:12.5px;margin-top:16px}
+.chip.warn{background:rgba(217,119,6,.15);color:#d97706}.rules td:first-child{white-space:normal;min-width:220px}
 `;
 
 // browser side: theme switch, tabs, account chart with ranges (no backticks or dollar-brace inside)

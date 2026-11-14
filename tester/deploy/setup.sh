@@ -54,10 +54,34 @@ RestartSec=30
 [Install]
 WantedBy=multi-user.target
 EOF
+echo "== служба a1-bingx (данные, цены и фандинг BingX; нужен tester/data/daily-bingx.json.gz: EXCHANGE=bingx tsx tester/update.mts --build)"
+$SUDO tee /etc/systemd/system/a1-bingx.service >/dev/null <<EOF
+[Unit]
+Description=A1 paper monitor on BingX (data, prices and funding from BingX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$USER
+WorkingDirectory=$APP
+Environment=EXCHANGE=bingx
+Environment=ALGO=own
+Environment=DEPOSIT=1000
+Environment=PORT=8792
+Environment=HOST=127.0.0.1
+ExecStart=$(command -v tsx) tester/monitor.mts
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
 $SUDO systemctl daemon-reload
 $SUDO systemctl enable --now a1-monitor
+[ -f "$APP/tester/data/daily-bingx.json.gz" ] && $SUDO systemctl enable --now a1-bingx
 sleep 5
-$SUDO systemctl --no-pager status a1-monitor | head -15
+$SUDO systemctl --no-pager status a1-monitor a1-bingx | head -30
 echo
-echo "Готово. Журнал: journalctl -u a1-monitor -f    Перезапуск: $SUDO systemctl restart a1-monitor"
-echo "Страница: на своём компьютере выполните  ssh -i ~/.ssh/oracle_a1 -L 8791:127.0.0.1:8791 $USER@<IP>  и откройте http://localhost:8791"
+echo "Готово. Журнал: journalctl -u a1-bingx -f    Перезапуск: $SUDO systemctl restart a1-bingx  (Binance: a1-monitor)"
+echo "Страницы: на своём компьютере выполните  ssh -i ~/.ssh/oracle_a1 -L 8792:127.0.0.1:8792 -L 8791:127.0.0.1:8791 $USER@<IP>"
+echo "  и откройте http://localhost:8792 (BingX) или http://localhost:8791 (Binance)"
