@@ -48,6 +48,6 @@ await app.listen({ port: PORT, host: '127.0.0.1' });
 app.log.info(`${symbols.size} USDT perpetual symbols loaded`);
 // The first list arrives after one ticker request; the server is usable meanwhile.
 screener.start().then(
-  () => app.log.info(`screener: ${screener.rows.length} coins with 24h turnover >= $150M`),
+  () => app.log.info(`screener: ${screener.rows.length} tradable coins`),
   (err) => app.log.error({ err }, 'screener start failed'),
 );

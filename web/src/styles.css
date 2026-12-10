@@ -126,6 +126,18 @@ html, body {
 .grid-bar button:hover, .grid-card button:hover { color: var(--text); }
 .grid-bar button.active, .grid-card-tfs button.active { color: var(--accent); background: #1e2329; }
 .grid-bar .count { color: var(--muted); margin-left: auto; }
+.grid-bar .field { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.grid-bar .field input {
+  background: var(--bg, #0b0e11); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit;
+}
+.grid-bar .field input.vol { width: 64px; text-align: right; }
+.grid-bar .field input.sym { width: 130px; text-transform: uppercase; }
+.grid-bar .field input.sym::placeholder { text-transform: none; }
+.grid-bar .field input.invalid { border-color: var(--bad); }
+.grid-bar .sym-error { color: var(--bad); font-size: 12px; }
+.grid-bar .pager { align-items: center; }
+.grid-bar .pager .page { color: var(--muted); min-width: 48px; text-align: center; }
+.grid-bar button:disabled { opacity: 0.35; cursor: default; }
 .grid-bar .status { font-size: 12px; }
 .grid-bar .status[data-level='ok'] { color: var(--ok); }
 .grid-bar .status[data-level='warn'] { color: var(--warn); }
@@ -172,3 +184,18 @@ html, body {
   body.show-list #screener { display: flex; }
   #body { position: relative; }
 }
+
+/* Drawing tools over the big chart. */
+.draw-bar {
+  position: absolute; left: 6px; top: 6px; z-index: 5; display: flex; flex-direction: column; gap: 2px;
+  background: rgba(24,26,32,0.92); border: 1px solid var(--border); border-radius: 6px; padding: 3px;
+}
+.draw-bar button {
+  min-width: 34px; height: 28px; background: transparent; color: var(--muted); border: 0; border-radius: 4px;
+  cursor: pointer; font: inherit; font-size: 13px; padding: 0 6px;
+}
+.draw-bar button:hover:not(:disabled) { color: var(--text); background: #2b3139; }
+.draw-bar button.active { color: var(--accent); background: #1e2329; }
+.draw-bar button:disabled { opacity: 0.35; cursor: default; }
+.draw-bar .sep { height: 1px; background: var(--border); margin: 2px 4px; }
+#chart.drawing { cursor: crosshair; }

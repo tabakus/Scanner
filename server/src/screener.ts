@@ -3,7 +3,8 @@ import type { ScreenerRow } from '@sm/shared';
 import type { BinanceRest, Ticker24h } from './binance/rest.ts';
 
 const HOUR = 3_600_000;
-const DEFAULT_MIN_QUOTE_VOLUME = 150_000_000;
+/** The browser filters by turnover itself (field in the grid bar), so by default the server sends every tradable coin. */
+const DEFAULT_MIN_QUOTE_VOLUME = 0;
 /** How often the 24h statistics are refreshed (ticker/24hr costs 40 weight: 240 a minute). */
 const POLL_MS = 10_000;
 /** Retry delay when the first request fails. */

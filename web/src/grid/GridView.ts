@@ -2,8 +2,11 @@ import type { ConnStatus, MiniPair, ScreenerRow, ServerMsg, Timeframe } from '@s
 import { GridCard } from './GridCard.ts';
 import { GRID_SORTS, GRID_TFS, sortForGrid, type GridSort, type GridTf } from './gridOrder.ts';
 import { MiniSubscriptions } from './miniSubscriptions.ts';
+import { parseMinVolume } from '../ui/volumeFilter.ts';
 
 const VIEW_KEY = 'sm.grid';
+/** Cards on one page: the server streams at most 24 grid cards per browser, and fewer DOM charts keep the page fast. */
+export const PAGE_SIZE = 24;
 
 const STATUS_TEXT: Record<ConnStatus | 'server_down', string> = {
   online: 'онлайн',
@@ -16,6 +19,10 @@ const STATUS_TEXT: Record<ConnStatus | 'server_down', string> = {
 export interface GridViewDeps {
   send(pairs: MiniPair[]): void;
   onExpand(symbol: string, tf: GridTf): void;
+  /** The minimum-turnover field changed: millions of USDT, null = all coins. */
+  onMinVolume(minM: number | null): void;
+  /** A pair typed in the pair field; returns an error message, or null when it opened. */
+  onOpenSymbol(text: string, tf: GridTf): string | null;
 }
 
 function loadView(): { sort: GridSort; tf: GridTf } {
@@ -45,6 +52,14 @@ export class GridView {
   private readonly sortButtons = new Map<GridSort, HTMLButtonElement>();
   private readonly tfButtons = new Map<GridTf, HTMLButtonElement>();
   private readonly count: HTMLElement;
+  private readonly volInput: HTMLInputElement;
+  private readonly symInput: HTMLInputElement;
+  private readonly symError: HTMLElement;
+  private readonly prevBtn: HTMLButtonElement;
+  private readonly nextBtn: HTMLButtonElement;
+  private readonly pageLabel: HTMLElement;
+  private page = 0;
+  private pageRows: ScreenerRow[] = [];
   private readonly status: HTMLElement;
   private readonly empty: HTMLElement;
   private rows: ScreenerRow[] = [];
@@ -53,7 +68,7 @@ export class GridView {
   private shown = true;
   private scrollTop = 0;
 
-  constructor(private readonly el: HTMLElement, private readonly deps: GridViewDeps) {
+  constructor(private readonly el: HTMLElement, private readonly deps: GridViewDeps, minVolume: number | null = null) {
     ({ sort: this.sort, tf: this.tf } = loadView());
     // A card loads its history when its pair enters the streamed set, after that set went out: the server
     // then fetches once (the history request joins the subscription's load), and a card that was out of
@@ -87,11 +102,65 @@ export class GridView {
       this.tfButtons.set(t, b);
       tfs.append(b);
     }
+    // Minimum 24h turnover, millions of USDT; empty = every coin, biggest turnover first.
+    const vol = document.createElement('label');
+    vol.className = 'field';
+    vol.textContent = 'Объём от';
+    this.volInput = document.createElement('input');
+    this.volInput.className = 'vol';
+    this.volInput.inputMode = 'decimal';
+    this.volInput.placeholder = 'все';
+    this.volInput.title = 'Минимальный объём торгов за 24 ч, млн USDT. Пусто — все монеты по убыванию объёма.';
+    this.volInput.value = minVolume === null ? '' : String(minVolume);
+    const applyVol = () => {
+      const v = parseMinVolume(this.volInput.value);
+      this.volInput.classList.toggle('invalid', v === undefined);
+      if (v !== undefined) this.deps.onMinVolume(v);
+    };
+    this.volInput.addEventListener('keydown', (e) => e.key === 'Enter' && applyVol());
+    this.volInput.addEventListener('change', applyVol);
+    const unit = document.createElement('span');
+    unit.textContent = 'млн $';
+    vol.append(this.volInput, unit);
+
+    // Any pair by name, also those below the turnover floor.
+    const sym = document.createElement('label');
+    sym.className = 'field';
+    this.symInput = document.createElement('input');
+    this.symInput.className = 'sym';
+    this.symInput.placeholder = 'Пара, напр. BTC';
+    this.symInput.spellcheck = false;
+    this.symInput.title = 'Введите пару и нажмите Enter, чтобы открыть её график';
+    this.symError = document.createElement('span');
+    this.symError.className = 'sym-error';
+    this.symInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const err = this.deps.onOpenSymbol(this.symInput.value, this.tf);
+      this.symError.textContent = err ?? '';
+      if (!err) this.symInput.value = '';
+    });
+    this.symInput.addEventListener('input', () => (this.symError.textContent = ''));
+    sym.append(this.symInput, this.symError);
+
+    const pager = document.createElement('div');
+    pager.className = 'group pager';
+    this.prevBtn = document.createElement('button');
+    this.prevBtn.textContent = '‹';
+    this.prevBtn.title = 'Предыдущая страница';
+    this.prevBtn.addEventListener('click', () => this.setPage(this.page - 1));
+    this.pageLabel = document.createElement('span');
+    this.pageLabel.className = 'page';
+    this.nextBtn = document.createElement('button');
+    this.nextBtn.textContent = '›';
+    this.nextBtn.title = 'Следующая страница';
+    this.nextBtn.addEventListener('click', () => this.setPage(this.page + 1));
+    pager.append(this.prevBtn, this.pageLabel, this.nextBtn);
+
     this.count = document.createElement('span');
     this.count.className = 'count';
     this.status = document.createElement('span');
     this.status.className = 'status';
-    bar.append(sorts, tfs, this.count, this.status);
+    bar.append(sorts, tfs, vol, sym, this.count, pager, this.status);
 
     this.scroll = document.createElement('div');
     this.scroll.className = 'grid-scroll';
@@ -111,8 +180,26 @@ export class GridView {
     this.markBar();
   }
 
-  setRows(rows: ScreenerRow[]): void {
+  /** The coin list (already filtered by turnover); `firstPage` goes back to page 1 (new filter). */
+  setRows(rows: ScreenerRow[], firstPage = false): void {
     this.rows = rows;
+    if (firstPage) this.page = 0;
+    this.renderPage();
+    this.count.textContent = `Монет ${rows.length}`;
+    this.empty.textContent = 'нет монет с таким объёмом';
+    this.empty.hidden = rows.length > 0;
+  }
+
+  /** Cards only for the current page: cards of other coins are destroyed, new ones created. */
+  private renderPage(): void {
+    const order = sortForGrid(this.rows, this.sort);
+    const pages = Math.max(1, Math.ceil(order.length / PAGE_SIZE));
+    this.page = Math.min(Math.max(0, this.page), pages - 1);
+    this.pageRows = order.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE);
+    this.pageLabel.textContent = `${this.page + 1} / ${pages}`;
+    this.prevBtn.disabled = this.page === 0;
+    this.nextBtn.disabled = this.page >= pages - 1;
+    const rows = this.pageRows;
     const present = new Set(rows.map((r) => r.symbol));
     for (const [symbol, card] of this.cards) {
       if (present.has(symbol)) continue;
@@ -128,8 +215,12 @@ export class GridView {
       else this.addCard(r);
     }
     this.reorder();
-    this.count.textContent = `Монет ${rows.length}`;
-    this.empty.hidden = rows.length > 0;
+  }
+
+  private setPage(page: number): void {
+    this.page = page;
+    this.renderPage();
+    this.scroll.scrollTop = 0;
   }
 
   onBar(msg: Extract<ServerMsg, { type: 'bar' }>): void {
@@ -181,7 +272,7 @@ export class GridView {
 
   /** Moves card elements into the sorted order; elements already in place are not touched. */
   private reorder(): void {
-    const order = sortForGrid(this.rows, this.sort);
+    const order = this.pageRows;
     let prev: Element | null = null;
     for (const r of order) {
       const el = this.cards.get(r.symbol)?.el;
@@ -213,7 +304,8 @@ export class GridView {
     this.sort = sort;
     this.save();
     this.markBar();
-    this.reorder();
+    this.page = 0;
+    this.renderPage();
     this.scroll.scrollTop = 0;
   }
 

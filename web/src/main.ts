@@ -1,11 +1,13 @@
-import { isTimeframe, type Timeframe } from '@sm/shared';
+import { isTimeframe, type ScreenerRow, type Timeframe } from '@sm/shared';
 import { fetchChart, fetchScreener } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
+import { DrawingLayer } from './chart/drawingLayer.ts';
 import { Header } from './ui/header.ts';
 import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
+import { filterByVolume, loadMinVolume, normalizeSymbol, saveMinVolume } from './ui/volumeFilter.ts';
 import './styles.css';
 
 const STORAGE_KEY = 'sm.chart';
@@ -32,9 +34,21 @@ const state = loadState();
 const view = new ChartView(document.getElementById('chart')!);
 const socket = new ServerSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
 
+// User drawings (lines, rays, Fibonacci) over the big chart, kept per pair.
+const drawings = new DrawingLayer(view.chart, view.candles, document.getElementById('chart')!);
+
 const controller = new ChartController({
   fetchChart,
-  view,
+  view: {
+    setData: (candles) => {
+      view.setData(candles);
+      drawings.setCandles(candles);
+    },
+    update: (bar) => {
+      view.update(bar);
+      drawings.onBar(bar);
+    },
+  },
   subscribe: (symbol, tf) => socket.send({ type: 'subscribeChart', symbol, tf }),
 });
 
@@ -42,17 +56,42 @@ const headerEl = document.getElementById('header')!;
 /** The chart last asked for, so quick successive clicks build on each other rather than on what loaded. */
 const target = () => controller.requested ?? state;
 const header = new Header(headerEl, {
-  onSymbol: (symbol) => open(symbol, target().tf),
+  onSymbol: (symbol) => open(normalizeSymbol(symbol), target().tf),
   onTimeframe: (tf) => open(target().symbol, tf),
   onGrid: () => showGrid(),
 });
 
 // Two screens: the grid of mini charts (start) and the chart with the coin table.
 const bodyEl = document.getElementById('body')!;
-const grid = new GridView(document.getElementById('grid')!, {
-  send: (pairs) => socket.send({ type: 'subscribeMinis', pairs }),
-  onExpand: (symbol, tf) => showChart(symbol, tf),
-});
+// Every tradable coin comes from the server; the turnover floor typed in the grid bar filters the grid and the list.
+let allRows: ScreenerRow[] = [];
+let minVolume = loadMinVolume();
+const grid = new GridView(
+  document.getElementById('grid')!,
+  {
+    send: (pairs) => socket.send({ type: 'subscribeMinis', pairs }),
+    onExpand: (symbol, tf) => showChart(symbol, tf),
+    onMinVolume: (minM) => {
+      minVolume = minM;
+      saveMinVolume(minM);
+      applyRows(true);
+    },
+    onOpenSymbol: (text, tf) => {
+      const symbol = normalizeSymbol(text);
+      if (!symbol) return 'введите пару';
+      if (allRows.length && !allRows.some((r) => r.symbol === symbol)) return `нет пары ${symbol}`;
+      showChart(symbol, tf);
+      return null;
+    },
+  },
+  minVolume,
+);
+
+function applyRows(firstPage = false): void {
+  const rows = filterByVolume(allRows, minVolume);
+  screener.setRows(rows);
+  grid.setRows(rows, firstPage);
+}
 let screen: 'grid' | 'chart' = 'grid';
 
 function showGrid(): void {
@@ -76,8 +115,8 @@ const screener = new ScreenerPanel(document.getElementById('screener')!, {
   onOpen: (symbol) => void open(symbol, target().tf),
 });
 void fetchScreener().then((rows) => {
-  screener.setRows(rows);
-  grid.setRows(rows);
+  allRows = rows;
+  applyRows();
 });
 
 // On narrow screens the list is hidden behind a toggle.
@@ -94,6 +133,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.setError('');
   try {
     if (!(await controller.openChart(symbol, tf))) return; // superseded by a later request
+    drawings.setChart(symbol, tf);
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);
@@ -107,8 +147,8 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
 
 socket.onMessage((msg) => {
   if (msg.type === 'screener') {
-    screener.setRows(msg.rows);
-    grid.setRows(msg.rows);
+    allRows = msg.rows;
+    applyRows();
   } else if (msg.type === 'bar') {
     if (screen === 'grid') grid.onBar(msg);
     else controller.onBar(msg);

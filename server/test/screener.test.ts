@@ -44,11 +44,11 @@ describe('Screener', () => {
   test('first list on start, then refreshed every poll', async () => {
     const { screener, rest, updates, tickers } = setup();
     await screener.start();
-    expect(screener.rows.map((r) => r.symbol)).toEqual(['BTCUSDT']);
+    expect(screener.rows.map((r) => r.symbol)).toEqual(['BTCUSDT', 'LOWUSDT']); // no turnover floor by default
     expect(screener.tradable.has('NEWUSDT')).toBe(true);
     tickers.push(ticker('NEWUSDT', 400e6));
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(updates.at(-1)!.map((r) => r.symbol)).toEqual(['NEWUSDT', 'BTCUSDT']);
+    expect(updates.at(-1)!.map((r) => r.symbol)).toEqual(['NEWUSDT', 'BTCUSDT', 'LOWUSDT']);
     expect(rest.fetchSymbols).toHaveBeenCalledTimes(1);
     screener.stop();
   });
@@ -67,7 +67,7 @@ describe('Screener', () => {
     const started = screener.start();
     await vi.advanceTimersByTimeAsync(10_000);
     await started;
-    expect(screener.rows).toHaveLength(1);
+    expect(screener.rows).toHaveLength(2);
     screener.stop();
   });
 
@@ -76,7 +76,7 @@ describe('Screener', () => {
     await screener.start();
     rest.fetchTickers24h.mockRejectedValueOnce(new Error('429'));
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(screener.rows).toHaveLength(1);
+    expect(screener.rows).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(rest.fetchTickers24h).toHaveBeenCalledTimes(3);
     screener.stop();
