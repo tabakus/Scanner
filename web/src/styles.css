@@ -269,3 +269,5 @@ html, body {
 }
 .grid-card-timer { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; margin-left: 6px; }
 .trend-warn { color: var(--warn, #f0b90b); }
+#header .sessions-toggle { border: 1px solid var(--border); }
+.session-panel .session-next { color: var(--muted); }

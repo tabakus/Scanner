@@ -8,6 +8,7 @@ import { CapLayer } from './chart/capLayer.ts';
 import { Nexus2Layer } from './chart/nexus2Layer.ts';
 import { LiqLayer } from './chart/liqLayer.ts';
 import { TrendBadge } from './chart/trendBadge.ts';
+import { SessionLayer } from './chart/sessionLayer.ts';
 import { Watchlist } from './ui/watchlist.ts';
 import { Header } from './ui/header.ts';
 import { GridView } from './grid/GridView.ts';
@@ -48,6 +49,8 @@ side.className = 'chart-side';
 document.getElementById('chart')!.append(side);
 // Daily trend of the pair, always on top of the side panels.
 const trend = new TrendBadge(view.chart, side);
+// Asia / Europe / America bands, switched by the «Сессии» button in the top bar.
+const sessions = new SessionLayer(view.chart, view.candles, side);
 // Time left in the current candle, under the last price.
 const timer = new CandleTimer(view.chart, view.candles, document.getElementById('chart')!);
 // NEXUS "Капитуляция": the user's capitulation longs, switched by the КАП button.
@@ -72,6 +75,7 @@ const controller = new ChartController({
       drawings.setCandles(candles);
       timer.setCandles(candles);
       trend.setCandles(candles);
+      sessions.setCandles(candles);
       cap.setCandles(candles);
       nx2.setCandles(candles);
     },
@@ -80,6 +84,7 @@ const controller = new ChartController({
       drawings.onBar(bar);
       timer.onBar(bar);
       trend.onBar(bar);
+      sessions.onBar(bar);
       cap.onBar(bar);
       nx2.onBar(bar);
     },
@@ -164,6 +169,7 @@ listToggle.textContent = '☰';
 listToggle.title = 'Список монет';
 listToggle.addEventListener('click', () => document.body.classList.toggle('show-list'));
 headerEl.prepend(listToggle);
+headerEl.querySelector('.tfs')!.after(sessions.toggleButton);
 
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
@@ -173,6 +179,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
     if (!(await controller.openChart(symbol, tf))) return; // superseded by a later request
     drawings.setChart(symbol, tf);
     timer.setTf(tf);
+    sessions.setTf(tf);
     cap.setChart(symbol, tf);
     nx2.setChart(symbol, tf);
     liq.setChart(symbol);
