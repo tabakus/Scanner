@@ -151,3 +151,49 @@ test('a failed chart load does not unsubscribe a stream it never subscribed', as
   feed.release('BTCUSDT', '1m');
   expect(stream.unsubscribe).toHaveBeenCalledTimes(1);
 });
+
+describe('7m charts are built from the 1m stream', () => {
+  const M = 60_000;
+  const min = (i: number, o: Partial<Candle> = {}): Candle => ({
+    time: i * M, open: i, high: i, low: i, close: i, volume: 1, closed: true, ...o,
+  });
+
+  function setup7(minutes: Candle[]) {
+    const stream = new FakeStream();
+    const rest = { fetchKlines: vi.fn(async (_s: string, _tf: string, o: { startTime?: number; limit?: number }) => minutes.filter((c) => c.time >= (o.startTime ?? 0))) };
+    const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore(), now: () => minutes.at(-1)!.time + 1 });
+    const bars: KlineEvent[] = [];
+    feed.on('bar', (e) => bars.push(e));
+    return { stream, rest, feed, bars };
+  }
+
+  test('load folds 1m history and subscribes the 1m stream', async () => {
+    const { stream, feed, rest } = setup7([min(7), min(8), min(9, { closed: false })]);
+    const candles = await feed.load('BTCUSDT', '7m');
+    expect(rest.fetchKlines.mock.calls.every((c) => c[1] === '1m')).toBe(true);
+    expect(candles.map((c) => [c.time, c.open, c.close, c.volume, c.closed])).toEqual([[7 * M, 7, 9, 3, false]]);
+    expect(stream.subscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
+    feed.release('BTCUSDT', '7m');
+    expect(stream.unsubscribe).toHaveBeenCalledWith(['btcusdt@kline_1m']);
+  });
+
+  test('live minutes update the forming 7m bar without losing the earlier minutes', async () => {
+    const { stream, feed, bars } = setup7([min(7), min(8), min(9, { closed: false })]);
+    await feed.load('BTCUSDT', '7m');
+    stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: min(9, { close: 9.5, high: 10, volume: 2 }) });
+    stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: min(10, { closed: false, low: 2 }) });
+    const last = bars.at(-1)!;
+    expect(last.tf).toBe('7m');
+    expect(last.candle).toMatchObject({ time: 7 * M, open: 7, high: 10, low: 2, close: 10, volume: 5, closed: false });
+  });
+
+  test('the last minute of the bucket closes the 7m bar and the next minute opens a new one', async () => {
+    const { stream, feed, bars } = setup7([min(7), min(8), min(9), min(10), min(11), min(12), min(13, { closed: false })]);
+    await feed.load('BTCUSDT', '7m');
+    stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: min(13) });
+    expect(bars.at(-1)!.candle).toMatchObject({ time: 7 * M, close: 13, volume: 7, closed: true });
+    stream.emit('kline', { symbol: 'BTCUSDT', tf: '1m', candle: min(14, { closed: false }) });
+    expect(bars.at(-1)!.candle).toMatchObject({ time: 14 * M, open: 14, volume: 1, closed: false });
+    expect(feed.candles('BTCUSDT', '7m').map((c) => c.time)).toEqual([7 * M, 14 * M]);
+  });
+});

@@ -3,15 +3,18 @@
 //   npx tsx tester/monitor.mts        then open http://localhost:8791
 // What it does: updates the daily data from Binance, computes today's target portfolio, keeps a virtual account
 // (no real orders), rebalances it once a day after 00:00 UTC and shows positions with live prices.
-// Settings (environment): ALGO=own  DEPOSIT=1000  VOL=0.2  PORT=8791.  Costs 0.1% per trade; funding is NOT counted here.
+// Settings (environment): ALGO=own  DEPOSIT=1000  VOL=0.2  PORT=8791  D20_EXIT=10 (exit channel of the D20 trend part)  CARRY=0 (share of the funding-carry part).  Costs 0.1% per trade; funding is NOT counted here.
 // State is kept in tester/data/paper.json; delete that file to start the paper account from scratch.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { DAY, DEFAULTS, DIR, EXCHANGE, VOLSRC, buildData, dayIdx, dayStr, portfolio, readBundle, simulateAccount, type Algo, type Bundle, type Data, type Params, type Portfolio } from './engine.mts';
 import { fillFunding, update } from './update.mts';
+import { handleTerminal, type TermSource } from './terminal.mts';
 
-const P: Params = { ...DEFAULTS, vol: Number(process.env.VOL ?? DEFAULTS.vol) }, DEPOSIT = Number(process.env.DEPOSIT ?? 1000), PORT = Number(process.env.PORT ?? 8791), MIN_TRADE = 5, ALGO = (process.env.ALGO ?? 'own') as Algo;
+const P: Params = { ...DEFAULTS, vol: Number(process.env.VOL ?? DEFAULTS.vol), ex20: Number(process.env.D20_EXIT ?? 10), carry: Number(process.env.CARRY ?? 0) },   // CARRY: share of the funding-carry part (a1-bingx: 0.2 since 2026-11-20)
+       // D20_EXIT: exit channel of the D20 trend part (a1-bingx: 5 since 2026-11-19)
+      DEPOSIT = Number(process.env.DEPOSIT ?? 1000), PORT = Number(process.env.PORT ?? 8791), MIN_TRADE = 5, ALGO = (process.env.ALGO ?? 'own') as Algo;
 const NAME: Record<Algo, string> = { own: 'Сила на единицу риска + тренд', base: 'Сильные монеты против слабых' };
 // EXCHANGE=bingx: data, prices and funding from BingX, separate paper account in paper-bingx.json
 const BX_MODE = EXCHANGE === 'bingx', EXNAME = BX_MODE ? 'BingX' : 'Binance';
@@ -253,7 +256,7 @@ function page() {
 <style>${CSS}</style></head><body><main>
 <header class="top">
   <div><div class="eyebrow">A1 · бумажный счёт · ${EXNAME}</div><h1>${NAME[ALGO]}</h1></div>
-  <div class="pills"><span class="pill ${fresh ? 'live' : 'stale'}"><i></i>${fresh ? `цены ${EXNAME} в реальном времени` : 'нет свежих цен'}</span><span class="pill">пересмотр через ${hh} ч ${mm} мин · 00:00 UTC</span><button class="pill btn" id="theme" title="Светлая / тёмная тема">◐</button></div>
+  <div class="pills"><a class="pill" href="/">терминал</a><span class="pill ${fresh ? 'live' : 'stale'}"><i></i>${fresh ? `цены ${EXNAME} в реальном времени` : 'нет свежих цен'}</span><span class="pill">пересмотр через ${hh} ч ${mm} мин · 00:00 UTC</span><button class="pill btn" id="theme" title="Светлая / тёмная тема">◐</button></div>
 </header>
 <p class="status">${status} · реальных ордеров нет</p>
 
@@ -415,7 +418,10 @@ var rt;window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeou
 await fetchPrices(); await daily();
 setInterval(fetchPrices, 15_000); setInterval(daily, 60_000); setInterval(() => { if (!busy) settle(); }, 15 * 60_000); settle();
 setInterval(() => { if (pricesAt) { const e = +equity().toFixed(2); st.history.push([Date.now(), e]); dayRec(Date.now()).eq = e; if (st.history.length > 6000) st.history.splice(0, 1000); save(); } }, 15 * 60_000);
+// terminal page (/): exchange-style view of the same paper account; the previous dashboard stays at /old
+const term: TermSource = () => ({ st, px, equity: equity(), unreal: unreal(), status, exchange: BX_MODE ? 'bingx' : 'binance', algoName: NAME[ALGO], fresh: Date.now() - pricesAt < 60_000, targetN: Object.keys(target).length, dataDay });
 createServer((req, res) => {
+  if (req.url !== '/old' && handleTerminal(req, res, term)) return;
   if (req.url === '/api') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ equity: equity(), state: st, target })); }
   else if (req.url === '/report' && existsSync(join(DIR, 'report.html'))) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(readFileSync(join(DIR, 'report.html'))); }
   else { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(page()); }

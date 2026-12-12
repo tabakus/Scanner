@@ -1,6 +1,7 @@
 import type { ConnStatus, MiniPair, ScreenerRow, ServerMsg, Timeframe } from '@sm/shared';
 import { GridCard } from './GridCard.ts';
-import { GRID_SORTS, GRID_TFS, sortForGrid, type GridSort, type GridTf } from './gridOrder.ts';
+import { filterRows, GRID_FILTERS, GRID_SORTS, GRID_TFS, sortForGrid, type GridFilter, type GridSort, type GridTf } from './gridOrder.ts';
+import type { Watchlist } from '../ui/watchlist.ts';
 import { MiniSubscriptions } from './miniSubscriptions.ts';
 import { parseMinVolume } from '../ui/volumeFilter.ts';
 
@@ -23,18 +24,35 @@ export interface GridViewDeps {
   onMinVolume(minM: number | null): void;
   /** A pair typed in the pair field; returns an error message, or null when it opened. */
   onOpenSymbol(text: string, tf: GridTf): string | null;
+  watchlist: Watchlist;
 }
 
-function loadView(): { sort: GridSort; tf: GridTf } {
+function loadView(): { sort: GridSort; tf: GridTf; filter: GridFilter } {
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}');
     return {
       sort: GRID_SORTS.some((s) => s.id === v.sort) ? v.sort : 'volume',
       tf: (GRID_TFS as readonly string[]).includes(v.tf) ? v.tf : '5m',
+      filter: GRID_FILTERS.some((f) => f.id === v.filter) ? v.filter : 'all',
     };
   } catch {
-    return { sort: 'volume', tf: '5m' };
+    return { sort: 'volume', tf: '5m', filter: 'all' };
   }
+}
+
+/** A captioned block of buttons on the grid bar. */
+function block(caption: string): { el: HTMLElement; buttons: HTMLElement } {
+  const el = document.createElement('div');
+  el.className = 'seg';
+  const label = document.createElement('span');
+  label.className = 'seg-label';
+  label.textContent = caption;
+  const buttons = document.createElement('div');
+  buttons.className = 'seg-buttons';
+  buttons.setAttribute('role', 'group');
+  buttons.setAttribute('aria-label', caption);
+  el.append(label, buttons);
+  return { el, buttons };
 }
 
 /**
@@ -51,6 +69,8 @@ export class GridView {
   private readonly cells: HTMLElement;
   private readonly sortButtons = new Map<GridSort, HTMLButtonElement>();
   private readonly tfButtons = new Map<GridTf, HTMLButtonElement>();
+  private readonly filterButtons = new Map<GridFilter, HTMLButtonElement>();
+  private filter: GridFilter;
   private readonly count: HTMLElement;
   private readonly volInput: HTMLInputElement;
   private readonly symInput: HTMLInputElement;
@@ -69,7 +89,11 @@ export class GridView {
   private scrollTop = 0;
 
   constructor(private readonly el: HTMLElement, private readonly deps: GridViewDeps, minVolume: number | null = null) {
-    ({ sort: this.sort, tf: this.tf } = loadView());
+    ({ sort: this.sort, tf: this.tf, filter: this.filter } = loadView());
+    deps.watchlist.onChange(() => {
+      for (const card of this.cards.values()) card.setStarred(deps.watchlist.has(card.symbol));
+      if (this.filter === 'watchlist') this.renderPage();
+    });
     // A card loads its history when its pair enters the streamed set, after that set went out: the server
     // then fetches once (the history request joins the subscription's load), and a card that was out of
     // the set (scrolled away > 60 s, chart screen, new timeframe) gets fresh history without gaps.
@@ -84,23 +108,30 @@ export class GridView {
 
     const bar = document.createElement('div');
     bar.className = 'grid-bar';
-    const sorts = document.createElement('div');
-    sorts.className = 'group';
+    const sorts = block('Сортировка');
     for (const s of GRID_SORTS) {
       const b = document.createElement('button');
       b.textContent = s.label;
       b.addEventListener('click', () => this.setSort(s.id));
       this.sortButtons.set(s.id, b);
-      sorts.append(b);
+      sorts.buttons.append(b);
     }
-    const tfs = document.createElement('div');
-    tfs.className = 'group';
+    const tfs = block('Таймфрейм');
     for (const t of GRID_TFS) {
       const b = document.createElement('button');
       b.textContent = t;
       b.addEventListener('click', () => this.setTf(t));
       this.tfButtons.set(t, b);
-      tfs.append(b);
+      tfs.buttons.append(b);
+    }
+    const filters = block('Показать');
+    for (const f of GRID_FILTERS) {
+      const b = document.createElement('button');
+      b.textContent = f.label;
+      b.title = f.title;
+      b.addEventListener('click', () => this.setFilter(f.id));
+      this.filterButtons.set(f.id, b);
+      filters.buttons.append(b);
     }
     // Minimum 24h turnover, millions of USDT; empty = every coin, biggest turnover first.
     const vol = document.createElement('label');
@@ -143,7 +174,9 @@ export class GridView {
     sym.append(this.symInput, this.symError);
 
     const pager = document.createElement('div');
-    pager.className = 'group pager';
+    pager.className = 'seg-buttons pager';
+    pager.setAttribute('role', 'group');
+    pager.setAttribute('aria-label', 'Страницы');
     this.prevBtn = document.createElement('button');
     this.prevBtn.textContent = '‹';
     this.prevBtn.title = 'Предыдущая страница';
@@ -160,7 +193,19 @@ export class GridView {
     this.count.className = 'count';
     this.status = document.createElement('span');
     this.status.className = 'status';
-    bar.append(sorts, tfs, vol, sym, this.count, pager, this.status);
+    const search = document.createElement('div');
+    search.className = 'seg';
+    const searchLabel = document.createElement('span');
+    searchLabel.className = 'seg-label';
+    searchLabel.textContent = 'Монеты';
+    const fields = document.createElement('div');
+    fields.className = 'seg-fields';
+    fields.append(vol, sym);
+    search.append(searchLabel, fields);
+    const right = document.createElement('div');
+    right.className = 'grid-bar-right';
+    right.append(this.count, pager, this.status);
+    bar.append(sorts.el, tfs.el, filters.el, search, right);
 
     this.scroll = document.createElement('div');
     this.scroll.className = 'grid-scroll';
@@ -178,6 +223,12 @@ export class GridView {
       rootMargin: '0px 0px 100% 0px',
     });
     this.markBar();
+    // Time left in each card's candle; minutes only, so a coarse beat is enough.
+    setInterval(() => {
+      if (!this.shown) return;
+      const now = Date.now();
+      for (const card of this.cards.values()) card.tick(now);
+    }, 1000);
   }
 
   /** The coin list (already filtered by turnover); `firstPage` goes back to page 1 (new filter). */
@@ -185,14 +236,24 @@ export class GridView {
     this.rows = rows;
     if (firstPage) this.page = 0;
     this.renderPage();
-    this.count.textContent = `Монет ${rows.length}`;
-    this.empty.textContent = 'нет монет с таким объёмом';
-    this.empty.hidden = rows.length > 0;
+  }
+
+  private setFilter(filter: GridFilter): void {
+    this.filter = filter;
+    this.save();
+    this.markBar();
+    this.page = 0;
+    this.renderPage();
+    this.scroll.scrollTop = 0;
   }
 
   /** Cards only for the current page: cards of other coins are destroyed, new ones created. */
   private renderPage(): void {
-    const order = sortForGrid(this.rows, this.sort);
+    const shown = filterRows(this.rows, this.filter, this.deps.watchlist.symbols);
+    const order = sortForGrid(shown, this.sort);
+    this.count.textContent = `Монет ${shown.length}`;
+    this.empty.textContent = !this.rows.length ? 'нет монет с таким объёмом' : 'нет избранных — отметьте монеты звёздочкой ☆';
+    this.empty.hidden = shown.length > 0;
     const pages = Math.max(1, Math.ceil(order.length / PAGE_SIZE));
     this.page = Math.min(Math.max(0, this.page), pages - 1);
     this.pageRows = order.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE);
@@ -264,7 +325,9 @@ export class GridView {
     const card = new GridCard(row, this.tf, {
       onExpand: (symbol, tf) => this.deps.onExpand(symbol, tf),
       onTfChange: (c) => this.track(c.symbol, this.visible.has(c.symbol)),
+      onStar: (symbol) => this.deps.watchlist.toggle(symbol),
     });
+    card.setStarred(this.deps.watchlist.has(row.symbol));
     this.cards.set(row.symbol, card);
     this.cells.append(card.el);
     this.observer.observe(card.el);
@@ -321,13 +384,20 @@ export class GridView {
   }
 
   private markBar(): void {
-    for (const [id, b] of this.sortButtons) b.classList.toggle('active', id === this.sort);
-    for (const [id, b] of this.tfButtons) b.classList.toggle('active', id === this.tf);
+    const mark = <T>(buttons: Map<T, HTMLButtonElement>, on: T) => {
+      for (const [id, b] of buttons) {
+        b.classList.toggle('active', id === on);
+        b.setAttribute('aria-pressed', String(id === on));
+      }
+    };
+    mark(this.sortButtons, this.sort);
+    mark(this.tfButtons, this.tf);
+    mark(this.filterButtons, this.filter);
   }
 
   private save(): void {
     try {
-      localStorage.setItem(VIEW_KEY, JSON.stringify({ sort: this.sort, tf: this.tf }));
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ sort: this.sort, tf: this.tf, filter: this.filter }));
     } catch {
       /* storage unavailable */
     }

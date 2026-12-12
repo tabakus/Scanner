@@ -2,13 +2,13 @@
 //   npx tsx tester/backtest.mts                      the own algorithm (strength per unit of risk + daily trend), writes tester/report.html
 //   npx tsx tester/backtest.mts --algo base          the basic "strong vs weak" strategy
 //   npx tsx tester/backtest.mts --grid               also checks how the result changes with the settings
-// Options: --algo own|base  --top N  --k N  --looks 14,30,90  --every 7  --cost 0.001  --vol 0.2  --from 2020-07-01  --split 2024-01-01  --deposit 1000  --grid
+// Options: --algo own|base  --top N  --k N  --looks 14,30,90  --every 7  --cost 0.001  --vol 0.2  --from 2020-07-01  --split 2024-01-01  --deposit 1000  --ex20 10  --carry 0  --grid
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULTS, DIR, EXCHANGE, buildData, dayIdx, dayStr, pct, portfolio, readBundle, simulateAccount, stats, type Algo, type Params, type Stat } from './engine.mts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
-const P: Params = { ...DEFAULTS, top: Number(arg('top') ?? DEFAULTS.top), k: Number(arg('k') ?? DEFAULTS.k), looks: (arg('looks') ?? DEFAULTS.looks.join(',')).split(',').map(Number), every: Number(arg('every') ?? DEFAULTS.every), cost: Number(arg('cost') ?? DEFAULTS.cost), vol: Number(arg('vol') ?? DEFAULTS.vol) };
+const P: Params = { ...DEFAULTS, top: Number(arg('top') ?? DEFAULTS.top), k: Number(arg('k') ?? DEFAULTS.k), looks: (arg('looks') ?? DEFAULTS.looks.join(',')).split(',').map(Number), every: Number(arg('every') ?? DEFAULTS.every), cost: Number(arg('cost') ?? DEFAULTS.cost), vol: Number(arg('vol') ?? DEFAULTS.vol), ex20: Number(arg('ex20') ?? 10), carry: Number(arg('carry') ?? 0) };
 const ALGO = (arg('algo') ?? 'own') as Algo, OTHER: Algo = ALGO === 'own' ? 'base' : 'own', MIN_TRADE = 5;
 const NAME: Record<Algo, string> = { own: 'Сила на единицу риска + тренд', base: 'Сильные монеты против слабых' };
 const FROM = arg('from') ?? (EXCHANGE === 'bingx' ? '2021-10-01' : '2020-07-01'),   // BingX daily history starts in 2021-05
@@ -103,7 +103,8 @@ const card = (title: string, s: Stat, b: Stat) => `<div class="card"><h3>${title
 const cls = (x: number) => (x >= 0 ? 'pos' : 'neg');
 const rules = ALGO === 'own' ? `
 <li><b>Половина счёта — сила на единицу риска.</b> Набор: ${P.top} самых ликвидных фьючерсов. Сила монеты: рост цены за ${P.looks.join(', ')} дней, делённый на её волатильность за 30 дней. Лонг ${P.k} самых сильных, шорт ${P.k} самых слабых; пересмотр раз в ${P.every} дней, портфель разбит на ${P.every} частей по дням.</li>
-<li><b>Половина счёта — дневной тренд.</b> Все ликвидные монеты. Пробой 20-дневного канала: лонг или шорт, выход по 10-дневному. Пробой 55-дневного: только лонг, выход по 20-дневному. Веса обратно волатильности монеты.</li>
+<li><b>Половина счёта — дневной тренд.</b> Все ликвидные монеты. Пробой 20-дневного канала: лонг или шорт, выход по ${P.ex20 ?? 10}-дневному. Пробой 55-дневного: только лонг, выход по 20-дневному. Веса обратно волатильности монеты.</li>
+${P.carry ? `<li><b>${Math.round(100 * P.carry)}% счёта — фандинг-керри.</b> Каждый день шорт ${P.carryK ?? 5} монет из топ-${P.carryTop ?? 30} по ликвидности с самым высоким средним фандингом за ${P.carryLook ?? 7} дней (по позавчерашний день); остальные части сжаты пропорционально.</li>` : ''}
 <li>Каждая часть и весь портфель приводятся к ${100 * P.vol}% годовой волатильности.</li>` : `
 <li>Набор: ${P.top} самых ликвидных фьючерсов по среднему обороту за 30 дней. Сила монеты: рост цены за ${P.looks.join(', ')} дней. Лонг ${P.k} самых сильных, шорт ${P.k} самых слабых, поровну; пересмотр раз в ${P.every} дней, портфель разбит на ${P.every} частей по дням.</li>
 <li>Размер приведён к ${100 * P.vol}% годовой волатильности.</li>`;

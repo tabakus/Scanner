@@ -3,6 +3,12 @@ import { fetchChart, fetchScreener } from './api.ts';
 import { ChartController } from './chart/chartController.ts';
 import { ChartView } from './chart/ChartView.ts';
 import { DrawingLayer } from './chart/drawingLayer.ts';
+import { CandleTimer } from './chart/candleTimer.ts';
+import { CapLayer } from './chart/capLayer.ts';
+import { Nexus2Layer } from './chart/nexus2Layer.ts';
+import { LiqLayer } from './chart/liqLayer.ts';
+import { TrendBadge } from './chart/trendBadge.ts';
+import { Watchlist } from './ui/watchlist.ts';
 import { Header } from './ui/header.ts';
 import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
@@ -36,6 +42,27 @@ const socket = new ServerSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'
 
 // User drawings (lines, rays, Fibonacci) over the big chart, kept per pair.
 const drawings = new DrawingLayer(view.chart, view.candles, document.getElementById('chart')!);
+// Panels of the chart overlays, stacked top right.
+const side = document.createElement('div');
+side.className = 'chart-side';
+document.getElementById('chart')!.append(side);
+// Daily trend of the pair, always on top of the side panels.
+const trend = new TrendBadge(view.chart, side);
+// Time left in the current candle, under the last price.
+const timer = new CandleTimer(view.chart, view.candles, document.getElementById('chart')!);
+// NEXUS "Капитуляция": the user's capitulation longs, switched by the КАП button.
+const cap = new CapLayer(view.chart, view.candles, side);
+// NEXUS v2: grid / capitulation / waves, switched by the NX2 button.
+const nx2 = new Nexus2Layer(view.chart, view.candles);
+// Liquidation map as a background, switched by the ЛИК button.
+const liq = new LiqLayer(view.chart, view.candles);
+{
+  const sep = document.createElement('span');
+  sep.className = 'sep';
+  document
+    .querySelector<HTMLDivElement>('#chart .draw-bar')!
+    .append(sep, trend.toggleButton, liq.toggleButton, cap.toggleButton, nx2.toggleButton);
+}
 
 const controller = new ChartController({
   fetchChart,
@@ -43,10 +70,18 @@ const controller = new ChartController({
     setData: (candles) => {
       view.setData(candles);
       drawings.setCandles(candles);
+      timer.setCandles(candles);
+      trend.setCandles(candles);
+      cap.setCandles(candles);
+      nx2.setCandles(candles);
     },
     update: (bar) => {
       view.update(bar);
       drawings.onBar(bar);
+      timer.onBar(bar);
+      trend.onBar(bar);
+      cap.onBar(bar);
+      nx2.onBar(bar);
     },
   },
   subscribe: (symbol, tf) => socket.send({ type: 'subscribeChart', symbol, tf }),
@@ -63,6 +98,8 @@ const header = new Header(headerEl, {
 
 // Two screens: the grid of mini charts (start) and the chart with the coin table.
 const bodyEl = document.getElementById('body')!;
+// Stars are shared by the grid and the coin list.
+const watchlist = new Watchlist();
 // Every tradable coin comes from the server; the turnover floor typed in the grid bar filters the grid and the list.
 let allRows: ScreenerRow[] = [];
 let minVolume = loadMinVolume();
@@ -83,6 +120,7 @@ const grid = new GridView(
       showChart(symbol, tf);
       return null;
     },
+    watchlist,
   },
   minVolume,
 );
@@ -111,7 +149,7 @@ function showChart(symbol: string, tf: Timeframe): void {
   void open(symbol, tf);
 }
 
-const screener = new ScreenerPanel(document.getElementById('screener')!, {
+const screener = new ScreenerPanel(document.getElementById('screener')!, watchlist, {
   onOpen: (symbol) => void open(symbol, target().tf),
 });
 void fetchScreener().then((rows) => {
@@ -134,6 +172,11 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
   try {
     if (!(await controller.openChart(symbol, tf))) return; // superseded by a later request
     drawings.setChart(symbol, tf);
+    timer.setTf(tf);
+    cap.setChart(symbol, tf);
+    nx2.setChart(symbol, tf);
+    liq.setChart(symbol);
+    trend.setChart(symbol);
     state.symbol = symbol;
     state.tf = tf;
     saveState(state);

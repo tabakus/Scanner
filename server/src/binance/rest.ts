@@ -79,6 +79,7 @@ export class BinanceRest {
       low: Number(k[3]),
       close: Number(k[4]),
       volume: Number(k[5]),
+      takerBuy: Number(k[9]),
       closed: k[6] < now,
     }));
   }
@@ -108,6 +109,11 @@ export class BinanceRest {
       lowPrice: Number(r.lowPrice),
       count: Number(r.count),
     }));
+  }
+
+  /** Any public futures GET (path with query), counted against the same weight limit. */
+  fetchJson<T = unknown>(path: string): Promise<T> {
+    return this.get<T>(path);
   }
 
   private async get<T>(path: string): Promise<T> {

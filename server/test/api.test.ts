@@ -348,3 +348,28 @@ test('chart response has candles only, and no markup is pushed', async () => {
   ws.terminate();
   await app.close();
 });
+
+test('derivatives endpoint returns positioning of a known symbol', async () => {
+  const stream = new FakeStream();
+  const feed = new ChartFeed({ rest: { fetchKlines: vi.fn(async () => []) }, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const d = { oi: 1, oiChange24h: 0.1, funding: 0.0001, lsAccounts: 1.2 };
+  const get = vi.fn(async () => d);
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), derivatives: { get } });
+  const ok = await app.inject({ url: '/api/derivatives?symbol=btcusdt' });
+  expect(ok.statusCode).toBe(200);
+  expect(ok.json()).toEqual(d);
+  expect(get).toHaveBeenCalledWith('BTCUSDT');
+  expect((await app.inject({ url: '/api/derivatives?symbol=NOPE' })).statusCode).toBe(400);
+});
+
+test('liquidation-map endpoint returns the 5m history of a known symbol', async () => {
+  const stream = new FakeStream();
+  const feed = new ChartFeed({ rest: { fetchKlines: vi.fn(async () => []) }, stream: stream as never, store: new CandleStore() });
+  const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+  const get = vi.fn(async () => [[0, 1, 2, 0.5, 1.5, 100]]);
+  const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), liq: { get } });
+  const ok = await app.inject({ url: '/api/liqmap?symbol=btcusdt' });
+  expect(ok.json()).toEqual({ symbol: 'BTCUSDT', bars: [[0, 1, 2, 0.5, 1.5, 100]] });
+  expect((await app.inject({ url: '/api/liqmap?symbol=NOPE' })).statusCode).toBe(400);
+});

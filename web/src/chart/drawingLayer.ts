@@ -40,12 +40,18 @@ const COLOR = '#2962ff';
 const SELECTED = '#f0b90b';
 const FIB_COLORS = ['#787b86', '#f23645', '#ff9800', '#4caf50', '#089981', '#00bcd4', '#787b86'];
 
-const TOOLS: { id: Tool; label: string; title: string }[] = [
+/** A straight ruler with tick marks, drawn in the button's text colour. */
+const RULER_ICON =
+  '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">' +
+  '<rect x="1.5" y="5.5" width="15" height="7" rx="1"/>' +
+  '<path d="M4.5 5.5v3M7.5 5.5v2M10.5 5.5v3M13.5 5.5v2"/></svg>';
+
+const TOOLS: { id: Tool; label: string; title: string; icon?: string }[] = [
   { id: 'cursor', label: '↖', title: 'Курсор: выделить рисунок' },
   { id: 'line', label: '╱', title: 'Линия: два клика — начало и конец' },
   { id: 'hray', label: '→', title: 'Горизонтальный луч: один клик' },
   { id: 'fib', label: 'Фибо', title: 'Сетка Фибоначчи: два клика — от точки 1 к точке 0' },
-  { id: 'ruler', label: '📏', title: 'Линейка: два клика — изменение цены в %, свечей и время. Клик по графику или Esc убирает' },
+  { id: 'ruler', label: 'Линейка', icon: RULER_ICON, title: 'Линейка: два клика — изменение цены в %, свечей и время. Клик по графику или Esc убирает' },
 ];
 
 /**
@@ -91,7 +97,10 @@ export class DrawingLayer {
     bar.className = 'draw-bar';
     for (const t of TOOLS) {
       const b = document.createElement('button');
-      b.textContent = t.label;
+      if (t.icon) {
+        b.innerHTML = t.icon;
+        b.setAttribute('aria-label', t.label);
+      } else b.textContent = t.label;
       b.title = t.title;
       b.addEventListener('click', () => this.setTool(this.tool === t.id ? 'cursor' : t.id));
       this.toolButtons.set(t.id, b);
@@ -500,40 +509,7 @@ class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       const preview = layer.preview;
       if (preview) items.push(preview);
       for (const d of items) {
-        const sel = d.id === layer.selectedId;
-        const xa = layer.x(d.a.time);
-        const ya = layer.y(d.a.price);
-        if (xa === null || ya === null) continue;
-        ctx.save();
-        ctx.lineWidth = sel ? 2 : 1.5;
-        ctx.strokeStyle = sel ? SELECTED : COLOR;
-        ctx.fillStyle = sel ? SELECTED : COLOR;
-        ctx.font = "11px system-ui, -apple-system, 'Segoe UI', sans-serif";
-        if (d.kind === 'hray') {
-          line(ctx, xa, ya, mediaSize.width, ya);
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(layer.formatPrice(d.a.price), xa + 4, ya - 2);
-          if (sel) handle(ctx, xa, ya);
-        } else {
-          const xb = layer.x(d.b.time);
-          const yb = layer.y(d.b.price);
-          if (xb !== null && yb !== null) {
-            if (d.kind === 'line') {
-              line(ctx, xa, ya, xb, yb);
-            } else {
-              drawFib(ctx, layer, d, xa, xb, sel);
-              ctx.setLineDash([4, 4]);
-              ctx.strokeStyle = sel ? SELECTED : 'rgba(132,142,156,0.6)';
-              line(ctx, xa, ya, xb, yb);
-              ctx.setLineDash([]);
-            }
-            if (sel || d.id === 'preview') {
-              handle(ctx, xa, ya);
-              handle(ctx, xb, yb);
-            }
-          }
-        }
-        ctx.restore();
+        paintDrawing(ctx, layer, d, mediaSize.width, d.id === layer.selectedId, d.id === 'preview');
       }
       const r = layer.rulerShown;
       if (r) drawRuler(ctx, layer, r);
@@ -605,7 +581,59 @@ function drawRuler(ctx: CanvasRenderingContext2D, layer: DrawingLayer, r: { a: A
   ctx.restore();
 }
 
-function drawFib(ctx: CanvasRenderingContext2D, layer: DrawingLayer, d: Extract<Drawing, { kind: 'fib' }>, xa: number, xb: number, sel: boolean): void {
+/** What painting a drawing needs from a chart: screen coordinates and the price format. */
+export interface DrawView {
+  x(time: number): number | null;
+  y(price: number): number | null;
+  formatPrice(price: number): string;
+}
+
+/** Paints one drawing; `width` is where a horizontal ray ends. Shared by the chart and the grid's mini charts. */
+export function paintDrawing(
+  ctx: CanvasRenderingContext2D,
+  view: DrawView,
+  d: Drawing,
+  width: number,
+  sel = false,
+  handles = false,
+  font = 11,
+): void {
+  const xa = view.x(d.a.time);
+  const ya = view.y(d.a.price);
+  if (xa === null || ya === null) return;
+  ctx.save();
+  ctx.lineWidth = sel ? 2 : font < 11 ? 1 : 1.5;
+  ctx.strokeStyle = sel ? SELECTED : COLOR;
+  ctx.fillStyle = sel ? SELECTED : COLOR;
+  ctx.font = `${font}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
+  if (d.kind === 'hray') {
+    line(ctx, xa, ya, width, ya);
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(view.formatPrice(d.a.price), xa + 4, ya - 2);
+    if (sel) handle(ctx, xa, ya);
+  } else {
+    const xb = view.x(d.b.time);
+    const yb = view.y(d.b.price);
+    if (xb !== null && yb !== null) {
+      if (d.kind === 'line') {
+        line(ctx, xa, ya, xb, yb);
+      } else {
+        drawFib(ctx, view, d, xa, xb, sel);
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = sel ? SELECTED : 'rgba(132,142,156,0.6)';
+        line(ctx, xa, ya, xb, yb);
+        ctx.setLineDash([]);
+      }
+      if (sel || handles) {
+        handle(ctx, xa, ya);
+        handle(ctx, xb, yb);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawFib(ctx: CanvasRenderingContext2D, layer: DrawView, d: Extract<Drawing, { kind: 'fib' }>, xa: number, xb: number, sel: boolean): void {
   const [x0, x1] = xa < xb ? [xa, xb] : [xb, xa];
   ctx.textBaseline = 'bottom';
   FIB_LEVELS.forEach((level, i) => {

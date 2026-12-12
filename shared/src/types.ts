@@ -9,6 +9,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number;
+  /** Taker buy volume in base asset, when the source provides it. */
+  takerBuy?: number;
   closed: boolean;
 }
 
@@ -35,3 +37,15 @@ export type ClientMsg =
   | { type: 'unsubscribeChart' }
   /** The full set of grid cards on screen (replaces the previous set). */
   | { type: 'subscribeMinis'; pairs: MiniPair[] };
+
+
+/** Futures positioning of a symbol from Binance; a field is null when its source failed. */
+export interface Derivatives {
+  /** Open interest in USDT. */
+  oi: number | null;
+  /** 0.05 = +5% over 24 h. */
+  oiChange24h: number | null;
+  funding: number | null;
+  /** Long/short ratio of all accounts. */
+  lsAccounts: number | null;
+}

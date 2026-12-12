@@ -20,7 +20,7 @@ test('parses kline arrays', async () => {
   const rest = new BinanceRest({ fetch: fetch as typeof globalThis.fetch, now: () => 1800000000000 });
   const candles = await rest.fetchKlines('BTCUSDT', '15m');
   expect(candles).toEqual([
-    { time: 1700000000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 100, closed: true },
+    { time: 1700000000000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 100, takerBuy: 50, closed: true },
   ]);
   expect(urls[0]).toContain('/fapi/v1/klines?symbol=BTCUSDT&interval=15m&limit=500');
 });
@@ -97,4 +97,16 @@ test('fetchTickers24h parses numbers', async () => {
     priceChangePercent: -1.25, highPrice: 79000, lowPrice: 77000.5, count: 1234567,
   }]);
   expect(urls[0]).toContain('/fapi/v1/ticker/24hr');
+});
+
+test('fetchJson gets a public path through the weight-aware client', async () => {
+  const urls: string[] = [];
+  const rest = new BinanceRest({
+    fetch: (async (url: string) => {
+      urls.push(url);
+      return jsonResponse({ lastFundingRate: '0.0001' });
+    }) as typeof fetch,
+  });
+  expect(await rest.fetchJson('/fapi/v1/premiumIndex?symbol=BTCUSDT')).toEqual({ lastFundingRate: '0.0001' });
+  expect(urls[0]).toMatch(/\/fapi\/v1\/premiumIndex\?symbol=BTCUSDT$/);
 });

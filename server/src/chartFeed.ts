@@ -3,6 +3,7 @@ import type { Candle, Timeframe } from '@sm/shared';
 import type { BinanceRest } from './binance/rest.ts';
 import { klineStream, type BinanceStream, type KlineEvent } from './binance/stream.ts';
 import type { CandleStore } from './store/candleStore.ts';
+import { bucketOf, DERIVED_FROM, DERIVED_HISTORY, fetchDerived, fold } from './derivedTf.ts';
 
 const HISTORY_LIMIT = 1500;
 const DEFAULT_RETRY_MS = 5000;
@@ -13,6 +14,7 @@ export interface ChartFeedDeps {
   store: CandleStore;
   /** Minimum delay between attempts to repair a failed backfill. */
   retryMs?: number;
+  now?: () => number;
 }
 
 interface FeedEvents {
@@ -36,10 +38,14 @@ export class ChartFeed extends EventEmitter<FeedEvents> {
   /** Pairs whose last backfill failed: repair from this time, not before `retryAt`. */
   private readonly dirty = new Map<string, { from: number; retryAt: number }>();
   private readonly retryMs: number;
+  private readonly now: () => number;
+  /** Derived pairs (7m): source bars of the newest bucket, which live source bars extend. */
+  private readonly tails = new Map<string, Candle[]>();
 
   constructor(private readonly deps: ChartFeedDeps) {
     super();
     this.retryMs = deps.retryMs ?? DEFAULT_RETRY_MS;
+    this.now = deps.now ?? Date.now;
     deps.stream.on('kline', (e: KlineEvent) => this.onKline(e));
     deps.stream.on('reconnected', () => {
       for (const k of this.refs.keys()) {
@@ -87,20 +93,47 @@ export class ChartFeed extends EventEmitter<FeedEvents> {
     this.refs.delete(k);
     this.loading.delete(k);
     this.dirty.delete(k);
-    if (this.subscribed.delete(k)) this.deps.stream.unsubscribe([klineStream(symbol, tf)]);
+    this.tails.delete(k);
+    if (this.subscribed.delete(k)) this.deps.stream.unsubscribe([klineStream(symbol, DERIVED_FROM[tf] ?? tf)]);
+  }
+
+  /** Bars from Binance; a derived timeframe is folded from its source and keeps the newest bucket's source bars. */
+  private async fetch(symbol: string, tf: Timeframe, opts: { limit: number; startTime?: number }): Promise<Candle[]> {
+    if (!DERIVED_FROM[tf]) return this.deps.rest.fetchKlines(symbol, tf, opts);
+    const { candles, tail } = await fetchDerived(this.deps.rest, symbol, tf, { ...opts, limit: Math.min(opts.limit, DERIVED_HISTORY) }, this.now());
+    this.tails.set(key(symbol, tf), tail);
+    return candles;
   }
 
   private async fetchHistory(symbol: string, tf: Timeframe): Promise<void> {
-    const candles = await this.deps.rest.fetchKlines(symbol, tf, { limit: HISTORY_LIMIT });
+    const candles = await this.fetch(symbol, tf, { limit: HISTORY_LIMIT });
     this.deps.store.setHistory(symbol, tf, candles);
     const k = key(symbol, tf);
     if (this.refs.has(k) && !this.subscribed.has(k)) {
       this.subscribed.add(k);
-      this.deps.stream.subscribe([klineStream(symbol, tf)]);
+      this.deps.stream.subscribe([klineStream(symbol, DERIVED_FROM[tf] ?? tf)]);
     }
   }
 
   private onKline(e: KlineEvent): void {
+    for (const [tf, src] of Object.entries(DERIVED_FROM) as [Timeframe, Timeframe][]) {
+      if (src === e.tf && this.refs.has(key(e.symbol, tf))) this.onSourceBar(e, tf);
+    }
+    this.apply(e);
+  }
+
+  /** A live source bar (1m) extends the forming bar of a derived pair (7m). */
+  private onSourceBar(e: KlineEvent, tf: Timeframe): void {
+    const k = key(e.symbol, tf);
+    const bucket = bucketOf(e.candle.time, tf);
+    const tail = (this.tails.get(k) ?? []).filter((c) => bucketOf(c.time, tf) === bucket && c.time !== e.candle.time);
+    tail.push(e.candle);
+    tail.sort((a, b) => a.time - b.time);
+    this.tails.set(k, tail);
+    this.apply({ symbol: e.symbol, tf, candle: fold(tail, tf) });
+  }
+
+  private apply(e: KlineEvent): void {
     const k = key(e.symbol, e.tf);
     if (!this.refs.has(k)) return;
     const prev = this.deps.store.last(e.symbol, e.tf);
@@ -125,7 +158,7 @@ export class ChartFeed extends EventEmitter<FeedEvents> {
     if (this.backfilling.has(k)) return;
     this.backfilling.add(k);
     try {
-      const fetched = await this.deps.rest.fetchKlines(symbol, tf, { startTime: from, limit: HISTORY_LIMIT });
+      const fetched = await this.fetch(symbol, tf, { startTime: from, limit: HISTORY_LIMIT });
       if (!this.refs.has(k)) return;
       const byTime = new Map(this.deps.store.get(symbol, tf).map((c) => [c.time, c]));
       for (const c of fetched) {

@@ -1,7 +1,7 @@
 import type { ScreenerRow } from '@sm/shared';
+import type { Watchlist } from './watchlist.ts';
 import { DEFAULT_SORT, fmtCompact, fmtPct, SORT_KEYS, visibleRows, type ScreenerTab, type SortKey, type SortOrder } from './screenerRows.ts';
 
-const WATCHLIST_KEY = 'sm.watchlist';
 /** v2: in-play score, setups and OI columns removed; older saved views are ignored. */
 const VIEW_KEY = 'sm.screener.v2';
 
@@ -9,6 +9,10 @@ const TABS: { id: ScreenerTab; label: string }[] = [
   { id: 'all', label: 'Все' },
   { id: 'watchlist', label: '★' },
 ];
+const TAB_TITLES: Record<ScreenerTab, string> = {
+  all: 'Все монеты',
+  watchlist: 'Избранные монеты',
+};
 
 const COLUMNS: { key: SortKey | null; label: string; title: string; num?: boolean }[] = [
   { key: null, label: '', title: '' },
@@ -41,17 +45,20 @@ export class ScreenerPanel {
   private rows: ScreenerRow[] = [];
   private tab: ScreenerTab;
   private sort: SortOrder;
-  private readonly watchlist: Set<string>;
   private active = '';
   private readonly tabsEl: HTMLElement;
   private readonly body: HTMLElement;
   private readonly head: HTMLElement;
 
-  constructor(el: HTMLElement, private readonly handlers: { onOpen(symbol: string): void }) {
+  constructor(
+    el: HTMLElement,
+    private readonly watchlist: Watchlist,
+    private readonly handlers: { onOpen(symbol: string): void },
+  ) {
     const view = load<{ tab?: ScreenerTab; sort?: SortOrder }>(VIEW_KEY, {});
     this.tab = TABS.some((t) => t.id === view.tab) ? view.tab! : 'all';
     this.sort = view.sort && SORT_KEYS.includes(view.sort.key) ? view.sort : DEFAULT_SORT;
-    this.watchlist = new Set(load<string[]>(WATCHLIST_KEY, []));
+    watchlist.onChange(() => this.render());
 
     el.innerHTML = '';
     this.tabsEl = document.createElement('div');
@@ -70,7 +77,7 @@ export class ScreenerPanel {
       const tr = (e.target as HTMLElement).closest('tr');
       const symbol = tr?.dataset.symbol;
       if (!symbol) return;
-      if ((e.target as HTMLElement).closest('.star')) this.toggleStar(symbol);
+      if ((e.target as HTMLElement).closest('.star')) this.watchlist.toggle(symbol);
       else this.handlers.onOpen(symbol);
     });
     this.render();
@@ -86,18 +93,12 @@ export class ScreenerPanel {
     this.render();
   }
 
-  private toggleStar(symbol: string): void {
-    if (this.watchlist.has(symbol)) this.watchlist.delete(symbol);
-    else this.watchlist.add(symbol);
-    save(WATCHLIST_KEY, [...this.watchlist]);
-    this.render();
-  }
-
-  private render(): void {
+  render(): void {
     this.tabsEl.innerHTML = '';
     for (const t of TABS) {
       const b = document.createElement('button');
       b.textContent = t.id === 'all' ? `${t.label} ${this.rows.length}` : t.label;
+      b.title = TAB_TITLES[t.id];
       b.classList.toggle('active', t.id === this.tab);
       b.addEventListener('click', () => {
         this.tab = t.id;
@@ -127,7 +128,7 @@ export class ScreenerPanel {
     }
     this.head.append(hr);
 
-    const rows = visibleRows(this.rows, this.tab, this.watchlist, this.sort);
+    const rows = visibleRows(this.rows, this.tab, this.watchlist.symbols, this.sort);
     this.body.innerHTML = '';
     for (const r of rows) {
       const tr = document.createElement('tr');
@@ -135,7 +136,7 @@ export class ScreenerPanel {
       tr.classList.toggle('active', r.symbol === this.active);
       const cells: [string, string?][] = [
         [this.watchlist.has(r.symbol) ? '★' : '☆', 'star'],
-        [r.symbol.replace(/USDT$/, '')],
+        [r.symbol.replace(/USDT$/, ''), 'coin'],
         [fmtPct(r.changePct), `num ${r.changePct >= 0 ? 'up' : 'down'}`],
         [fmtPct(r.volatilityPct, false), 'num'],
         [fmtCompact(r.trades), 'num'],
@@ -154,7 +155,9 @@ export class ScreenerPanel {
       const td = document.createElement('td');
       td.colSpan = COLUMNS.length;
       td.className = 'muted empty';
-      td.textContent = this.rows.length ? 'нет монет' : 'загрузка списка…';
+      td.textContent = !this.rows.length
+        ? 'загрузка списка…'
+        : this.tab === 'watchlist' ? 'нет избранных — отметьте монеты звёздочкой ☆' : 'нет монет';
       tr.append(td);
       this.body.append(tr);
     }

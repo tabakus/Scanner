@@ -116,16 +116,32 @@ html, body {
 #grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #grid[hidden], #body[hidden], #header[hidden] { display: none; }
 .grid-bar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+  display: flex; align-items: flex-end; gap: 10px 14px; flex-wrap: wrap;
+  padding: 6px 12px 8px; border-bottom: 1px solid var(--border); background: var(--panel);
 }
-.grid-bar .group { display: flex; flex-wrap: wrap; gap: 2px; }
-.grid-bar button, .grid-card button {
+/* A captioned block: small caption above a framed row of buttons. */
+.grid-bar .seg { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.grid-bar .seg-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding-left: 2px; }
+.grid-bar .seg-buttons {
+  display: flex; flex-wrap: wrap; gap: 2px; padding: 2px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+.grid-bar .seg-buttons button {
+  background: #1a1f26; color: var(--text); border: 1px solid transparent; border-radius: 4px;
+  padding: 4px 10px; min-height: 26px; cursor: pointer; font: inherit; font-size: 13px;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+}
+.grid-bar .seg-buttons button:hover:not(:disabled) { background: #262c35; }
+.grid-bar .seg-buttons button.active { background: rgba(240, 185, 11, 0.14); color: var(--accent); border-color: rgba(240, 185, 11, 0.55); font-weight: 600; }
+.grid-bar .seg-buttons button:focus-visible, .grid-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.grid-bar .seg-fields { display: flex; align-items: center; gap: 12px; padding: 2px 8px; min-height: 32px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+.grid-bar-right { display: flex; align-items: center; gap: 12px; margin-left: auto; min-height: 32px; }
+.grid-card button {
   background: transparent; color: var(--muted); border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; font: inherit;
 }
-.grid-bar button:hover, .grid-card button:hover { color: var(--text); }
-.grid-bar button.active, .grid-card-tfs button.active { color: var(--accent); background: #1e2329; }
-.grid-bar .count { color: var(--muted); margin-left: auto; }
+.grid-card button:hover { color: var(--text); background: #1e2329; }
+.grid-card-tfs button.active { color: var(--accent); background: #1e2329; }
+.grid-bar .count { color: var(--muted); font-size: 12px; }
 .grid-bar .field { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .grid-bar .field input {
   background: var(--bg, #0b0e11); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; font: inherit;
@@ -136,6 +152,7 @@ html, body {
 .grid-bar .field input.invalid { border-color: var(--bad); }
 .grid-bar .sym-error { color: var(--bad); font-size: 12px; }
 .grid-bar .pager { align-items: center; }
+.grid-bar .pager button { padding: 2px 10px; font-size: 15px; line-height: 1; }
 .grid-bar .pager .page { color: var(--muted); min-width: 48px; text-align: center; }
 .grid-bar button:disabled { opacity: 0.35; cursor: default; }
 .grid-bar .status { font-size: 12px; }
@@ -155,7 +172,7 @@ html, body {
 }
 .grid-card-head { display: flex; align-items: center; gap: 8px; padding: 3px 6px; font-size: 12px; }
 .grid-card-name { font-weight: 600; min-width: 64px; }
-.grid-card-tfs { display: flex; gap: 1px; }
+.grid-card-tfs { display: flex; gap: 1px; flex-wrap: wrap; min-width: 0; }
 .grid-card-tfs button { padding: 1px 6px; font-size: 11px; }
 .grid-card-expand { margin-left: auto; font-size: 14px; }
 .grid-card-chart { position: relative; flex: 1; min-height: 0; }
@@ -199,3 +216,56 @@ html, body {
 .draw-bar button:disabled { opacity: 0.35; cursor: default; }
 .draw-bar .sep { height: 1px; background: var(--border); margin: 2px 4px; }
 #chart.drawing { cursor: crosshair; }
+
+/* Technical analysis panel: top right of the chart, clear of the price scale. */
+.chart-side {
+  position: absolute; top: 6px; right: 70px; z-index: 5; width: min(300px, calc(100% - 130px));
+  max-height: calc(100% - 60px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  pointer-events: none;
+}
+.chart-side > * { pointer-events: auto; }
+.ta-panel {
+  background: rgba(24,26,32,0.92); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 10px; font-size: 12px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere;
+}
+.ta-head { font-size: 13px; font-weight: 600; }
+.ta-head.up { color: var(--ok); }
+.ta-head.down { color: var(--bad); }
+.ta-head.flat { color: var(--muted); }
+.ta-line { color: var(--muted); }
+.ta-muted { color: var(--muted); }
+.ta-note { margin-top: 4px; font-size: 11px; }
+.ta-more { margin-top: 4px; }
+.ta-more summary { cursor: pointer; color: #5b9cf6; }
+.ta-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ta-modules { margin: 4px 0 0; padding-left: 0; list-style: none; }
+.ta-modules li { margin: 1px 0; }
+.ta-mark { display: inline-block; width: 12px; color: var(--muted); font-weight: 600; }
+.ta-mark.up { color: var(--ok); }
+.ta-mark.down { color: var(--bad); }
+
+/* Lean badges and stars on grid cards and in the coin list. */
+.grid-card-star { background: none; border: none; padding: 0 2px; color: var(--muted); cursor: pointer; font-size: 13px; line-height: 1; }
+.grid-card-star.on { color: #f0b90b; }
+.grid-card-star:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* NEXUS capitulation panel. */
+.cap-state { font-weight: 600; margin: 2px 0 4px; padding: 2px 6px; border-radius: 4px; display: inline-block; }
+.cap-state.calm { background: #2b3139; color: var(--text); }
+.cap-state.panic { background: #f39c12; color: #0b0e11; }
+.cap-state.crash { background: var(--bad); color: #fff; }
+.cap-rows { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0; }
+.cap-rows dt { color: var(--muted); }
+.cap-rows dd { margin: 0; }
+
+/* Ruler icon on the drawing toolbar. */
+.draw-bar button svg { display: block; margin: 0 auto; }
+
+/* Time left in the current candle, under the last price on the price scale. */
+.candle-timer {
+  position: absolute; right: 0; z-index: 4; pointer-events: none;
+  font-size: 11px; line-height: 15px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: #1e2329; border-radius: 2px;
+}
+.grid-card-timer { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; margin-left: 6px; }
+.trend-warn { color: var(--warn, #f0b90b); }

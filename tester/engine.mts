@@ -1,7 +1,7 @@
 // Engine shared by backtest.mts and monitor.mts. Two algorithms (see portfolio() at the bottom):
 //   'base' - "strong coins vs weak coins" (cross-sectional momentum), described below
 //   'own'  - half of the capital in the same scheme but with strength measured per unit of risk (price change divided by
-//            the coin's 30-day volatility), half in the daily trend engine: Donchian 20/10 long + short and Donchian 55/20
+//            the coin's 30-day volatility), half in the daily trend engine: Donchian 20/10 (exit channel set by ex20) long + short and Donchian 55/20
 //            long only over all liquid coins, weights inverse to volatility. The two halves are weakly correlated.
 //
 // Strategy 'base'
@@ -43,7 +43,10 @@ export const D0 = Math.floor(Date.UTC(2020, 0, 1) / DAY); // first day of the gr
 export type Coin = { s: string; delisted: number; d: number[]; o: number[]; h: number[]; l: number[]; c: number[]; v: number[]; f: number[] };
 export type Bundle = { version: number; built: string; source: string; coins: Coin[] };
 export type Algo = 'base' | 'own';
-export type Params = { top: number; k: number; looks: number[]; every: number; cost: number; vol: number; maxLev: number; minVol: number; liqTop?: number; score?: 'raw' | 'risk' };
+export type Params = { top: number; k: number; looks: number[]; every: number; cost: number; vol: number; maxLev: number; minVol: number; liqTop?: number; score?: 'raw' | 'risk'; ex20?: number; carry?: number; carryK?: number; carryLook?: number; carryTop?: number };
+// ex20: exit channel of the D20 trend part (default 10 days; A1 change no. 4 uses 5).
+// carry: share of the funding-carry part (default 0 = off; A1 change no. 5 uses 0.2): short the carryK (5) coins of the top carryTop (30)
+//   with the highest mean funding over carryLook (7) days ending the day before yesterday (yesterday's funding is not loaded yet at the 00:00 rebalance).
 export const DEFAULTS: Params = { top: 30, k: 5, looks: [14, 30, 90], every: 7, cost: 0.001, vol: 0.2, maxLev: 2, ...(VOLSRC === 'bingx' ? { minVol: 1e6, liqTop: 140 } : { minVol: 20e6 }) };
 export type Data = { syms: string[]; nd: number; O: Float64Array[]; H: Float64Array[]; L: Float64Array[]; C: Float64Array[]; V: Float64Array[]; F: Float64Array[]; ORET: Float64Array[]; top: (n: number, minVol: number) => Uint8Array[]; vol30: () => Float64Array[] };
 
@@ -151,6 +154,19 @@ export function trendWeights(d: Data, p: Params, nIn: number, nOut: number, shor
   return W;
 }
 
+/** Funding carry, short only: each day short the K most liquid-universe coins with the highest mean funding over `look` days
+ *  ending on day t-2 (funding of day t-1 is filled only after the 00:00 rebalance in the live monitor). Equal weights, sum 1. */
+export function carryWeights(d: Data, p: Params, K: number, look: number, top: number): Float64Array[] {
+  const uni = d.top(top, p.minVol), W = d.syms.map(() => new Float64Array(d.nd));
+  for (let t = look + 2; t < d.nd; t++) {
+    const c: [number, number][] = [];
+    for (let s = 0; s < d.syms.length; s++) if (uni[s][t]) { let m = 0; for (let k = t - 1 - look; k < t - 1; k++) m += d.F[s][k]; c.push([s, m / look]); }
+    if (c.length < 3 * K) continue; c.sort((a, b) => b[1] - a[1]);
+    for (let i = 0; i < K; i++) W[c[i][0]][t] = -1 / K;
+  }
+  return W;
+}
+
 export type Portfolio = { r: Float64Array; parts: { name: string; r: Float64Array }[]; weightsAt: (t: number) => Map<string, number>; scaleAt: (t: number) => number };
 /** Runs an algorithm and returns its daily returns plus the account weights (after all scaling) for any day. */
 export function portfolio(d: Data, p: Params, algo: Algo, live = false): Portfolio {
@@ -158,13 +174,15 @@ export function portfolio(d: Data, p: Params, algo: Algo, live = false): Portfol
     const W = weights(d, { ...p, score: 'raw' }), s = simulate(d, W, p, live);
     return { r: s.r, parts: [{ name: 'Сильные против слабых', r: s.r }], scaleAt: (t) => s.k[t], weightsAt: (t) => { const m = new Map<string, number>(); d.syms.forEach((x, i) => { const w = W[i][t] * s.k[t]; if (Math.abs(w) > 1e-9) m.set(x, w); }); return m; } };
   }
-  const WA = weights(d, { ...p, score: 'risk' }), sA = simulate(d, WA, p, live), W20 = trendWeights(d, p, 20, 10, true), s20 = simulate(d, W20, p, live), W55 = trendWeights(d, p, 55, 20, false), s55 = simulate(d, W55, p, live);
+  const WA = weights(d, { ...p, score: 'risk' }), sA = simulate(d, WA, p, live), W20 = trendWeights(d, p, 20, p.ex20 ?? 10, true), s20 = simulate(d, W20, p, live), W55 = trendWeights(d, p, 55, 20, false), s55 = simulate(d, W55, p, live);
   const nd = d.nd, m = new Float64Array(nd), rt = new Float64Array(nd), scale = new Float64Array(nd).fill(1), r = new Float64Array(nd);
-  for (let t = 0; t < nd; t++) { rt[t] = 0.5 * s20.r[t] + 0.5 * s55.r[t]; m[t] = 0.5 * sA.r[t] + 0.5 * rt[t]; }
+  const cs = p.carry ?? 0, WC = cs > 0 ? carryWeights(d, p, p.carryK ?? 5, p.carryLook ?? 7, p.carryTop ?? 30) : null, sC = WC ? simulate(d, WC, p, live) : null;
+  for (let t = 0; t < nd; t++) { rt[t] = 0.5 * s20.r[t] + 0.5 * s55.r[t]; m[t] = 0.5 * sA.r[t] + 0.5 * rt[t]; if (sC) m[t] = (1 - cs) * m[t] + cs * sC.r[t]; }
   for (let t = 60; t < nd; t++) { let a = 0; for (let i = t - 60; i < t; i++) a += m[i]; a /= 60; let v = 0; for (let i = t - 60; i < t; i++) v += (m[i] - a) ** 2; const rv = Math.sqrt(v / 59) * Math.sqrt(365); if (rv > 0) scale[t] = Math.min(p.vol / rv, 3); }
   for (let t = 0; t < nd; t++) r[t] = m[t] * scale[t];
-  return { r, parts: [{ name: 'A. Сила на единицу риска', r: sA.r }, { name: 'B. Дневной тренд D20 + D55', r: rt }], scaleAt: (t) => scale[t],
-    weightsAt: (t) => { const out = new Map<string, number>(); d.syms.forEach((x, i) => { const w = scale[t] * (0.5 * sA.k[t] * WA[i][t] + 0.25 * s20.k[t] * W20[i][t] + 0.25 * s55.k[t] * W55[i][t]); if (Math.abs(w) > 1e-9) out.set(x, w); }); return out; } };
+  const parts = [{ name: 'A. Сила на единицу риска', r: sA.r }, { name: 'B. Дневной тренд D20 + D55', r: rt }]; if (sC) parts.push({ name: 'C. Фандинг-керри (шорт)', r: sC.r });
+  return { r, parts, scaleAt: (t) => scale[t],
+    weightsAt: (t) => { const out = new Map<string, number>(); d.syms.forEach((x, i) => { let w = 0.5 * sA.k[t] * WA[i][t] + 0.25 * s20.k[t] * W20[i][t] + 0.25 * s55.k[t] * W55[i][t]; if (sC) w = (1 - cs) * w + cs * sC.k[t] * WC![i][t]; w *= scale[t]; if (Math.abs(w) > 1e-9) out.set(x, w); }); return out; } };
 }
 
 export type AccountRun = { r: Float64Array; held: Float64Array; gross: Float64Array; turn: Float64Array; fund: Float64Array; fees: Float64Array };

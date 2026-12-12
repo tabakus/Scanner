@@ -5,6 +5,8 @@ import { ChartFeed } from './chartFeed.ts';
 import { Screener } from './screener.ts';
 import { StatusTracker } from './status.ts';
 import { CandleStore } from './store/candleStore.ts';
+import { DerivativesSource } from './derivatives.ts';
+import { LiqData } from './liqData.ts';
 
 const PORT = 8787;
 
@@ -26,8 +28,8 @@ const stream = new BinanceStream();
 /** Charts keep the full 1500-bar REST history. */
 const CHART_CAPACITY = 1500;
 const store = new CandleStore({
-  '1m': CHART_CAPACITY, '5m': CHART_CAPACITY, '15m': CHART_CAPACITY,
-  '1h': CHART_CAPACITY, '4h': CHART_CAPACITY, '1d': CHART_CAPACITY,
+  '1m': CHART_CAPACITY, '5m': CHART_CAPACITY, '7m': CHART_CAPACITY, '15m': CHART_CAPACITY,
+  '1h': CHART_CAPACITY, '4h': CHART_CAPACITY, '1d': CHART_CAPACITY, '1w': CHART_CAPACITY,
 });
 const feed = new ChartFeed({ rest, stream, store });
 const status = new StatusTracker(stream, rest);
@@ -35,7 +37,7 @@ const status = new StatusTracker(stream, rest);
 const symbols = new Set(await rest.fetchSymbols());
 const screener = new Screener({ rest });
 // The screener refreshes exchange info hourly, so new listings become openable without a restart.
-const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener }, { logger });
+const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener, derivatives: new DerivativesSource((path) => rest.fetchJson(path)), liq: new LiqData((path) => rest.fetchJson(path)) }, { logger });
 
 feed.on('error', (err) => app.log.error({ err }, 'chart feed error'));
 screener.on('error', (err) => app.log.warn({ err }, 'screener error'));

@@ -53,3 +53,22 @@ test('time span in short Russian units', () => {
   expect(formatSpan((2 * 1440 + 4 * 60) * M)).toBe('2 д 4 ч');
   expect(formatSpan(1440 * M)).toBe('1 д');
 });
+
+test('saving drawings notifies listeners with the symbol, and a removed listener hears nothing', async () => {
+  const { saveDrawings, onDrawingsChange, loadDrawings } = await import('../src/chart/drawings.ts');
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  const heard: string[] = [];
+  const off = onDrawingsChange((s) => heard.push(s));
+  saveDrawings('BTCUSDT', [{ id: '1', kind: 'hray', a: { time: 0, price: 5 } }]);
+  expect(heard).toEqual(['BTCUSDT']);
+  expect(loadDrawings('BTCUSDT')).toHaveLength(1);
+  off();
+  saveDrawings('BTCUSDT', []);
+  expect(heard).toEqual(['BTCUSDT']);
+  vi.unstubAllGlobals();
+});

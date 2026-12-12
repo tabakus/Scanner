@@ -123,6 +123,14 @@ export function loadDrawings(symbol: string): Drawing[] {
   }
 }
 
+const listeners = new Set<(symbol: string) => void>();
+
+/** Calls back with the symbol whenever its drawings are saved (the grid's mini charts redraw). Returns the unsubscribe. */
+export function onDrawingsChange(cb: (symbol: string) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
 export function saveDrawings(symbol: string, drawings: readonly Drawing[]): void {
   try {
     if (drawings.length) localStorage.setItem(KEY(symbol), JSON.stringify(drawings));
@@ -130,4 +138,10 @@ export function saveDrawings(symbol: string, drawings: readonly Drawing[]): void
   } catch {
     /* storage unavailable */
   }
+  for (const cb of listeners) cb(symbol);
+}
+
+/** The symbol whose drawings a storage key holds (another browser tab saved them), or null. */
+export function symbolOfKey(key: string | null): string | null {
+  return key?.startsWith('sm.drawings.') ? key.slice('sm.drawings.'.length) : null;
 }

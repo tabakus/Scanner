@@ -3,10 +3,12 @@ import { tfToMs, type Candle, type Timeframe } from '@sm/shared';
 const DEFAULT_CAPACITY: Record<Timeframe, number> = {
   '1m': 1440,
   '5m': 500,
+  '7m': 500,
   '15m': 500,
   '1h': 500,
   '4h': 500,
   '1d': 500,
+  '1w': 500,
 };
 
 /** In-memory candle buffers per symbol and timeframe, trimmed to capacity. */

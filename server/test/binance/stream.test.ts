@@ -47,12 +47,12 @@ test('parses kline message', () => {
   sockets[0].emit('open');
   sockets[0].emit('message', Buffer.from(JSON.stringify({
     stream: 'btcusdt@kline_1m',
-    data: { e: 'kline', s: 'BTCUSDT', k: { t: 60000, o: '1', h: '2', l: '0.5', c: '1.5', v: '10', x: true, i: '1m' } },
+    data: { e: 'kline', s: 'BTCUSDT', k: { t: 60000, o: '1', h: '2', l: '0.5', c: '1.5', v: '10', V: '4', x: true, i: '1m' } },
   })));
   expect(events).toEqual([{
     symbol: 'BTCUSDT',
     tf: '1m',
-    candle: { time: 60000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10, closed: true },
+    candle: { time: 60000, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10, takerBuy: 4, closed: true },
   }]);
 });
 

@@ -1,13 +1,16 @@
-import type { Candle, ScreenerRow, ServerMsg } from '@sm/shared';
+import { tfToMs, type Candle, type ScreenerRow, type ServerMsg } from '@sm/shared';
+import { loadDrawings, onDrawingsChange, symbolOfKey } from '../chart/drawings.ts';
 import { fetchCandles } from '../api.ts';
 import { fmtCompact, fmtPct } from '../ui/screenerRows.ts';
 import { GRID_TFS, type GridTf } from './gridOrder.ts';
 import { MiniChart } from './MiniChart.ts';
+import { candleLeft, fmtLeft } from '../ui/candleTimer.ts';
 
 export interface GridCardHandlers {
   onExpand(symbol: string, tf: GridTf): void;
   /** The card switched its own timeframe (the subscription set must follow). */
   onTfChange(card: GridCard): void;
+  onStar(symbol: string): void;
 }
 
 /** One grid card: title, own timeframe buttons, expand button, 24h figures and a live mini chart. */
@@ -18,12 +21,20 @@ export class GridCard {
   /** History was requested for the current timeframe. */
   loaded = false;
   private readonly stats: HTMLElement;
+  private readonly star: HTMLButtonElement;
+  private readonly timer: HTMLElement;
+  /** Open time of the newest candle; null until the history arrives. */
+  private lastOpen: number | null = null;
   private readonly state: HTMLElement;
   private readonly tfButtons = new Map<GridTf, HTMLButtonElement>();
   private readonly chart: MiniChart;
   /** Bumped on each load: a response for an older request is dropped. */
   private seq = 0;
   private ready = false;
+  private readonly offDrawings: () => void;
+  private readonly onStorage = (e: StorageEvent) => {
+    if (symbolOfKey(e.key) === this.symbol) this.chart.setDrawings(loadDrawings(this.symbol));
+  };
 
   constructor(row: ScreenerRow, tf: GridTf, private readonly handlers: GridCardHandlers) {
     this.symbol = row.symbol;
@@ -37,6 +48,12 @@ export class GridCard {
     const name = document.createElement('span');
     name.className = 'grid-card-name';
     name.textContent = row.symbol.replace(/USDT$/, '');
+    this.star = document.createElement('button');
+    this.star.className = 'grid-card-star';
+    this.star.addEventListener('click', () => this.handlers.onStar(this.symbol));
+    this.timer = document.createElement('span');
+    this.timer.className = 'grid-card-timer';
+    this.timer.title = 'До закрытия свечи';
     const tfs = document.createElement('div');
     tfs.className = 'grid-card-tfs';
     for (const t of GRID_TFS) {
@@ -55,7 +72,7 @@ export class GridCard {
     expand.textContent = '⤢';
     expand.title = 'Увеличить';
     expand.addEventListener('click', () => this.handlers.onExpand(this.symbol, this.tf));
-    head.append(name, tfs, expand);
+    head.append(this.star, name, this.timer, tfs, expand);
 
     const chartEl = document.createElement('div');
     chartEl.className = 'grid-card-chart';
@@ -67,9 +84,26 @@ export class GridCard {
     this.el.append(head, chartEl);
 
     this.chart = new MiniChart(chartEl);
+    // The coin's own drawings from the big chart; redrawn when they are saved here or in another tab.
+    this.chart.setDrawings(loadDrawings(this.symbol));
+    this.offDrawings = onDrawingsChange((s) => s === this.symbol && this.chart.setDrawings(loadDrawings(this.symbol)));
+    window.addEventListener('storage', this.onStorage);
     this.markTf();
     this.setRow(row);
     this.setState('загрузка…');
+  }
+
+  setStarred(on: boolean): void {
+    this.star.textContent = on ? '★' : '☆';
+    this.star.classList.toggle('on', on);
+    this.star.title = on ? 'Убрать из избранного' : 'В избранное';
+    this.star.setAttribute('aria-pressed', String(on));
+  }
+
+  /** Refreshes the time left in the current candle. */
+  tick(now: number): void {
+    const text = this.lastOpen === null ? '' : fmtLeft(candleLeft(this.lastOpen, tfToMs(this.tf), now));
+    if (this.timer.textContent !== text) this.timer.textContent = text;
   }
 
   /** Refreshes the 24h figures. */
@@ -101,6 +135,8 @@ export class GridCard {
     this.seq++;
     this.loaded = false;
     this.ready = false;
+    this.lastOpen = null;
+    this.tick(Date.now());
     this.setState('загрузка…');
   }
 
@@ -118,17 +154,23 @@ export class GridCard {
       return;
     }
     if (seq !== this.seq) return;
-    this.chart.setData(candles);
+    this.chart.setData(candles, tfToMs(this.tf));
+    this.lastOpen = candles.at(-1)?.time ?? null;
+    this.tick(Date.now());
     this.ready = true;
     this.setState('');
   }
 
   onBar(msg: Extract<ServerMsg, { type: 'bar' }>): void {
-    if (this.ready && msg.symbol === this.symbol && msg.tf === this.tf) this.chart.update(msg.candle);
+    if (!this.ready || msg.symbol !== this.symbol || msg.tf !== this.tf) return;
+    this.chart.update(msg.candle);
+    if (this.lastOpen === null || msg.candle.time > this.lastOpen) this.lastOpen = msg.candle.time;
   }
 
   destroy(): void {
     this.seq++;
+    this.offDrawings();
+    window.removeEventListener('storage', this.onStorage);
     this.chart.destroy();
     this.el.remove();
   }

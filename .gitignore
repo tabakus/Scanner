@@ -15,3 +15,6 @@ trader/
 tester/data/
 tester/report.html
 tester/report-bingx.html
+
+# Secrets: API keys live here, never in git
+.env

@@ -4,6 +4,7 @@ import {
   isTimeframe,
   type ClientMsg,
   type ConnStatus,
+  type Derivatives,
   type ScreenerRow,
   type ServerMsg,
   type Timeframe,
@@ -27,6 +28,10 @@ export interface ApiDeps {
   screener?: ScreenerSource;
   /** Minimum gap between screener messages to one browser (default 2 s). */
   screenerThrottleMs?: number;
+  /** Futures positioning for the chart analysis. */
+  derivatives?: { get(symbol: string): Promise<Derivatives> };
+  /** 5m bars with open interest for the liquidation map. */
+  liq?: { get(symbol: string): Promise<unknown[]> };
 }
 
 /** What the API needs from the screener. */
@@ -61,6 +66,23 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
     const candles = await feed.load(k.symbol, k.tf);
     feed.release(k.symbol, k.tf);
     return { symbol: k.symbol, tf: k.tf, candles };
+  });
+
+  // Open interest, funding and long/short ratio for the technical analysis panel.
+  app.get('/api/derivatives', async (req, reply) => {
+    const q = req.query as { symbol?: string };
+    const k = parse(q.symbol, '1m');
+    if (typeof k === 'string') return reply.code(400).send({ error: k });
+    if (!deps.derivatives) return reply.code(503).send({ error: 'нет источника деривативов' });
+    return deps.derivatives.get(k.symbol);
+  });
+
+  app.get('/api/liqmap', async (req, reply) => {
+    const q = req.query as { symbol?: string };
+    const s = typeof q.symbol === 'string' ? q.symbol.toUpperCase() : '';
+    if (!deps.symbols().has(s)) return reply.code(400).send({ error: `unknown symbol: ${String(q.symbol)}` });
+    if (!deps.liq) return reply.code(503).send({ error: 'нет источника открытого интереса' });
+    return { symbol: s, bars: await deps.liq.get(s) };
   });
 
   // History of one grid card (the last `limit` candles).

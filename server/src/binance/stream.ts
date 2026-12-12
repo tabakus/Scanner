@@ -178,6 +178,7 @@ export class BinanceStream extends EventEmitter<StreamEvents> {
         low: Number(k.l),
         close: Number(k.c),
         volume: Number(k.v),
+        takerBuy: Number(k.V),
         closed: k.x === true,
       },
     });
