@@ -30,8 +30,12 @@ export class ChartView {
       },
       // Quiet grid: faint horizontal lines only.
       grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(43,49,57,0.45)' } },
-      // Room on the right so the last candles do not sit on the price scale.
-      timeScale: { timeVisible: true, secondsVisible: false, borderVisible: false, rightOffset: 12, barSpacing: 7 },
+      // Room on the right so the last candles do not sit on the price scale. A resize (the «Стакан» panel opening
+      // beside the chart) keeps the time range, or the newest candles would slide off the right edge.
+      timeScale: {
+        timeVisible: true, secondsVisible: false, borderVisible: false, rightOffset: 12, barSpacing: 7,
+        lockVisibleTimeRangeOnResize: true,
+      },
       rightPriceScale: { borderVisible: false },
       crosshair: {
         mode: 0,

@@ -5,6 +5,8 @@ import { ChartFeed } from './chartFeed.ts';
 import { Screener } from './screener.ts';
 import { StatusTracker } from './status.ts';
 import { CandleStore } from './store/candleStore.ts';
+import { BookFeed } from './orderBook.ts';
+import WebSocket from 'ws';
 import { DerivativesSource } from './derivatives.ts';
 import { LiqData } from './liqData.ts';
 
@@ -36,8 +38,10 @@ const status = new StatusTracker(stream, rest);
 
 const symbols = new Set(await rest.fetchSymbols());
 const screener = new Screener({ rest });
+// Order book and trade tape for the «Стакан» panel, opened only for coins a browser looks at.
+const book = new BookFeed({ openSocket: (url) => new WebSocket(url), fetchJson: (path) => rest.fetchJson(path) });
 // The screener refreshes exchange info hourly, so new listings become openable without a restart.
-const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener, derivatives: new DerivativesSource((path) => rest.fetchJson(path)), liq: new LiqData((path) => rest.fetchJson(path)) }, { logger });
+const app = buildApi({ feed, status, symbols: () => (screener.tradable.size ? screener.tradable : symbols), screener, derivatives: new DerivativesSource((path) => rest.fetchJson(path)), liq: new LiqData((path) => rest.fetchJson(path)), book }, { logger });
 
 feed.on('error', (err) => app.log.error({ err }, 'chart feed error'));
 screener.on('error', (err) => app.log.warn({ err }, 'screener error'));

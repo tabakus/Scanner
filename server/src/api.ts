@@ -5,6 +5,7 @@ import {
   type ClientMsg,
   type ConnStatus,
   type Derivatives,
+  type BookTrade,
   type ScreenerRow,
   type ServerMsg,
   type Timeframe,
@@ -32,6 +33,18 @@ export interface ApiDeps {
   derivatives?: { get(symbol: string): Promise<Derivatives> };
   /** 5m bars with open interest for the liquidation map. */
   liq?: { get(symbol: string): Promise<unknown[]> };
+  /** Live order book and trades for the «Стакан» panel. */
+  book?: BookSource;
+}
+
+/** What the API needs from the order book feed. */
+export interface BookSource {
+  subscribe(symbol: string): void;
+  unsubscribe(symbol: string): void;
+  on(event: 'book', cb: (m: { symbol: string; tick: number; bids: [number, number][]; asks: [number, number][] }) => void): unknown;
+  on(event: 'trades', cb: (symbol: string, trades: BookTrade[]) => void): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  off(event: 'book' | 'trades', cb: (...args: any[]) => void): unknown;
 }
 
 /** What the API needs from the screener. */
@@ -177,6 +190,23 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         sendScreener(deps.screener.rows);
       }
 
+      // The order book panel: one coin per browser.
+      let bookSymbol: string | null = null;
+      const onBook = (m: { symbol: string; tick: number; bids: [number, number][]; asks: [number, number][] }) => {
+        if (m.symbol === bookSymbol) send({ type: 'book', ...m });
+      };
+      const onTrades = (symbol: string, trades: BookTrade[]) => {
+        if (symbol === bookSymbol) send({ type: 'trades', symbol, trades });
+      };
+      const setBook = (symbol: string | null) => {
+        if (symbol === bookSymbol) return;
+        if (bookSymbol) deps.book?.unsubscribe(bookSymbol);
+        bookSymbol = symbol;
+        if (symbol) deps.book?.subscribe(symbol);
+      };
+      deps.book?.on('book', onBook);
+      deps.book?.on('trades', onTrades);
+
       feed.on('bar', onBar);
       feed.on('reset', onReset);
       deps.status.on('change', onStatus);
@@ -191,6 +221,12 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
         }
         if (msg.type === 'unsubscribeChart') return unsubscribe();
         if (msg.type === 'subscribeMinis') return setMinis(msg.pairs);
+        if (msg.type === 'unsubscribeBook') return setBook(null);
+        if (msg.type === 'subscribeBook') {
+          const s = typeof msg.symbol === 'string' ? msg.symbol.toUpperCase() : '';
+          if (deps.symbols().has(s)) setBook(s);
+          return;
+        }
         if (msg.type !== 'subscribeChart') return;
         const k = parse(msg.symbol, msg.tf);
         if (typeof k === 'string') return;
@@ -209,6 +245,9 @@ export function buildApi(deps: ApiDeps, opts: FastifyServerOptions = {}): Fastif
       socket.on('close', () => {
         unsubscribe();
         setMinis([]);
+        setBook(null);
+        deps.book?.off('book', onBook);
+        deps.book?.off('trades', onTrades);
         if (screenerTimer) clearTimeout(screenerTimer);
         deps.screener?.off('update', onScreener);
         feed.off('bar', onBar);

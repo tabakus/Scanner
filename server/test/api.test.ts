@@ -373,3 +373,53 @@ test('liquidation-map endpoint returns the 5m history of a known symbol', async 
   expect(ok.json()).toEqual({ symbol: 'BTCUSDT', bars: [[0, 1, 2, 0.5, 1.5, 100]] });
   expect((await app.inject({ url: '/api/liqmap?symbol=NOPE' })).statusCode).toBe(400);
 });
+
+describe('order book panel', () => {
+  class FakeBook extends EventEmitter {
+    subscribe = vi.fn();
+    unsubscribe = vi.fn();
+  }
+  async function connectBook() {
+    const stream = new FakeStream();
+    const rest = { fetchKlines: vi.fn(async () => [bar(0)]) };
+    const feed = new ChartFeed({ rest, stream: stream as never, store: new CandleStore() });
+    const status = new StatusTracker(stream as never, { pausedUntil: 0 });
+    const book = new FakeBook();
+    const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT', 'ETHUSDT']), book });
+    await app.ready();
+    const msgs: ServerMsg[] = [];
+    const ws = await app.injectWS('/ws', {}, { onInit: (c) => c.on('message', (d) => msgs.push(JSON.parse(String(d)))) });
+    return { app, book, ws, msgs };
+  }
+
+  test('subscribeBook follows one coin and forwards only its book and trades', async () => {
+    const { app, book, ws, msgs } = await connectBook();
+    ws.send(JSON.stringify({ type: 'subscribeBook', symbol: 'btcusdt' }));
+    await vi.waitFor(() => expect(book.subscribe).toHaveBeenCalledWith('BTCUSDT'));
+    book.emit('book', { symbol: 'ETHUSDT', tick: 0.01, bids: [], asks: [] });
+    book.emit('book', { symbol: 'BTCUSDT', tick: 0.1, bids: [[99, 1]], asks: [[101, 2]] });
+    book.emit('trades', 'BTCUSDT', [{ p: 100, q: 1, buy: true, t: 1 }]);
+    await vi.waitFor(() => expect(msgs.filter((m) => m.type === 'trades')).toHaveLength(1));
+    expect(msgs.filter((m) => m.type === 'book')).toEqual([{ type: 'book', symbol: 'BTCUSDT', tick: 0.1, bids: [[99, 1]], asks: [[101, 2]] }]);
+
+    ws.send(JSON.stringify({ type: 'subscribeBook', symbol: 'ETHUSDT' }));
+    await vi.waitFor(() => expect(book.unsubscribe).toHaveBeenCalledWith('BTCUSDT'));
+    expect(book.subscribe).toHaveBeenLastCalledWith('ETHUSDT');
+    ws.send(JSON.stringify({ type: 'unsubscribeBook' }));
+    await vi.waitFor(() => expect(book.unsubscribe).toHaveBeenCalledWith('ETHUSDT'));
+    ws.terminate();
+    await app.close();
+  });
+
+  test('an unknown coin is ignored; closing the socket releases the book', async () => {
+    const { app, book, ws } = await connectBook();
+    ws.send(JSON.stringify({ type: 'subscribeBook', symbol: 'NOPEUSDT' }));
+    ws.send(JSON.stringify({ type: 'subscribeBook', symbol: 'BTCUSDT' }));
+    await vi.waitFor(() => expect(book.subscribe).toHaveBeenCalledTimes(1));
+    expect(book.subscribe).toHaveBeenCalledWith('BTCUSDT');
+    ws.terminate();
+    await vi.waitFor(() => expect(book.unsubscribe).toHaveBeenCalledWith('BTCUSDT'));
+    expect(book.listenerCount('book')).toBe(0);
+    await app.close();
+  });
+});

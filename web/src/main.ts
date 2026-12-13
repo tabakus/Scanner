@@ -9,6 +9,8 @@ import { Nexus2Layer } from './chart/nexus2Layer.ts';
 import { LiqLayer } from './chart/liqLayer.ts';
 import { TrendBadge } from './chart/trendBadge.ts';
 import { SessionLayer } from './chart/sessionLayer.ts';
+import { BookPanel } from './book/BookPanel.ts';
+import { DensityLayer } from './book/densityLayer.ts';
 import { Watchlist } from './ui/watchlist.ts';
 import { Header } from './ui/header.ts';
 import { GridView } from './grid/GridView.ts';
@@ -137,6 +139,21 @@ function applyRows(firstPage = false): void {
 }
 let screen: 'grid' | 'chart' = 'grid';
 
+// «Стакан»: the Binance order book of the big chart's coin, right of the chart.
+const book = new BookPanel(bodyEl, { onToggle: () => syncBook() });
+// Its densities on the chart, by the price scale, while the panel is on.
+const densityLayer = new DensityLayer(view.chart, view.candles);
+let bookSent = '';
+/** Subscribes the panel to the coin on screen, or drops the subscription on the grid or when it is off. */
+function syncBook(): void {
+  const want = book.enabled && screen === 'chart' ? target().symbol : '';
+  book.setSymbol(want);
+  densityLayer.set(book.current);
+  if (want === bookSent) return;
+  bookSent = want;
+  socket.send(want ? { type: 'subscribeBook', symbol: want } : { type: 'unsubscribeBook' });
+}
+
 function showGrid(): void {
   screen = 'grid';
   socket.send({ type: 'unsubscribeChart' });
@@ -144,6 +161,7 @@ function showGrid(): void {
   bodyEl.hidden = true;
   document.body.classList.remove('show-list');
   grid.show();
+  syncBook();
 }
 
 function showChart(symbol: string, tf: Timeframe): void {
@@ -170,13 +188,16 @@ listToggle.title = 'Список монет';
 listToggle.addEventListener('click', () => document.body.classList.toggle('show-list'));
 headerEl.prepend(listToggle);
 headerEl.querySelector('.tfs')!.after(sessions.toggleButton);
+sessions.toggleButton.after(book.toggleButton);
 
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
   screener.setActive(symbol);
   header.setError('');
+  const opening = controller.openChart(symbol, tf);
+  syncBook();
   try {
-    if (!(await controller.openChart(symbol, tf))) return; // superseded by a later request
+    if (!(await opening)) return; // superseded by a later request
     drawings.setChart(symbol, tf);
     timer.setTf(tf);
     sessions.setTf(tf);
@@ -192,6 +213,7 @@ async function open(symbol: string, tf: Timeframe): Promise<void> {
     header.show(state.symbol, state.tf);
     screener.setActive(state.symbol);
     if (symbol !== state.symbol || tf !== state.tf) void controller.openChart(state.symbol, state.tf);
+    syncBook();
   }
 }
 
@@ -207,6 +229,11 @@ socket.onMessage((msg) => {
     if (screen === 'grid') return grid.onReset(msg.symbol, msg.tf);
     const t = target();
     if (msg.symbol === t.symbol && msg.tf === t.tf) void open(t.symbol, t.tf);
+  } else if (msg.type === 'book') {
+    book.onBook(msg);
+    densityLayer.set(book.current);
+  } else if (msg.type === 'trades') {
+    book.onTrades(msg);
   } else if (msg.type === 'status') {
     header.setStatus(msg.status);
     grid.setStatus(msg.status);

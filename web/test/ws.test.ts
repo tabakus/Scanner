@@ -73,3 +73,23 @@ test('does not resend a chart subscription that was unsubscribed', async () => {
   sockets[1].open();
   expect(sockets[1].sent.map((d) => JSON.parse(d).type)).not.toContain('subscribeChart');
 });
+
+test('resends the order book coin after reconnect, but not after unsubscribeBook', async () => {
+  const sockets: FakeWs[] = [];
+  const s = new ServerSocket('ws://x/ws', () => {
+    const f = new FakeWs();
+    sockets.push(f);
+    return f as unknown as WebSocket;
+  });
+  sockets[0].open();
+  s.send({ type: 'subscribeBook', symbol: 'ETHUSDT' });
+  sockets[0].drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  sockets[1].open();
+  expect(sockets[1].sent.map((d) => JSON.parse(d))).toContainEqual({ type: 'subscribeBook', symbol: 'ETHUSDT' });
+  s.send({ type: 'unsubscribeBook' });
+  sockets[1].drop();
+  await vi.advanceTimersByTimeAsync(2000);
+  sockets[2].open();
+  expect(sockets[2].sent.map((d) => JSON.parse(d).type)).not.toContain('subscribeBook');
+});

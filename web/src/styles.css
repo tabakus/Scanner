@@ -271,3 +271,33 @@ html, body {
 .trend-warn { color: var(--warn, #f0b90b); }
 #header .sessions-toggle { border: 1px solid var(--border); }
 .session-panel .session-next { color: var(--muted); }
+
+/* «Стакан»: Binance order book ladder and trade tape right of the big chart. */
+#header .book-toggle { border: 1px solid var(--border); }
+.book-panel {
+  width: 330px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  background: var(--bg); border-left: 1px solid var(--border); font-size: 11px;
+}
+.book-panel[hidden] { display: none; }
+.book-head { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.book-steps { display: flex; gap: 2px; flex: 1; min-width: 0; }
+.book-head button {
+  min-width: 26px; height: 24px; padding: 0 4px; background: transparent; color: var(--muted);
+  border: 0; border-radius: 4px; cursor: pointer; font: inherit;
+}
+.book-head button:hover { color: var(--text); background: #2b3139; }
+.book-head button.active { color: var(--accent); background: #1e2329; }
+.book-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.book-center { font-size: 14px; }
+.book-body { position: relative; flex: 1; min-height: 0; display: flex; }
+.book-ladder { flex: 1; min-width: 0; height: 100%; display: block; cursor: ns-resize; }
+.book-tape { width: 58px; flex: none; height: 100%; display: block; border-left: 1px solid var(--border); }
+.book-status {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); background: var(--bg); text-align: center; padding: 12px;
+}
+.book-status[hidden] { display: none; }
+@media (max-width: 900px) {
+  .book-panel { position: absolute; z-index: 15; top: 0; right: 0; bottom: 0; width: min(330px, 100vw); }
+  #body { position: relative; }
+}
