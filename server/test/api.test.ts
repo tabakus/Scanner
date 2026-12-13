@@ -353,7 +353,7 @@ test('derivatives endpoint returns positioning of a known symbol', async () => {
   const stream = new FakeStream();
   const feed = new ChartFeed({ rest: { fetchKlines: vi.fn(async () => []) }, stream: stream as never, store: new CandleStore() });
   const status = new StatusTracker(stream as never, { pausedUntil: 0 });
-  const d = { oi: 1, oiChange24h: 0.1, funding: 0.0001, lsAccounts: 1.2 };
+  const d = { oi: 1, oiChange24h: 0.1, funding: 0.0001, nextFunding: null, lsAccounts: 1.2 };
   const get = vi.fn(async () => d);
   const app = buildApi({ feed, status, symbols: () => new Set(['BTCUSDT']), derivatives: { get } });
   const ok = await app.inject({ url: '/api/derivatives?symbol=btcusdt' });

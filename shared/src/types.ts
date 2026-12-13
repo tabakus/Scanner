@@ -60,6 +60,8 @@ export interface Derivatives {
   /** 0.05 = +5% over 24 h. */
   oiChange24h: number | null;
   funding: number | null;
+  /** Unix ms of the next funding payment. */
+  nextFunding: number | null;
   /** Long/short ratio of all accounts. */
   lsAccounts: number | null;
 }

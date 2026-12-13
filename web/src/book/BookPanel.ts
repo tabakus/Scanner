@@ -3,7 +3,7 @@ import { bigThreshold, buildLadder, centerPrice, decimalsOf, formatUsd, stepOf, 
 
 const ENABLED_KEY = 'sm.book';
 const STEP_KEY = 'sm.book.step';
-const MULTS = [1, 5, 10, 20, 30, 40, 50, 100] as const;
+const MULTS = [1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 100] as const;
 const ROW_H = 16;
 const TAPE_LEN = 120;
 const LATE_MS = 10_000;
@@ -68,7 +68,7 @@ export class BookPanel {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = `×${m}`;
-      b.title = `Шаг цены: ${m} тик${m === 1 ? '' : 'ов'}`;
+      b.title = `Шаг цены: ${m} тик${m === 1 ? '' : m < 5 ? 'а' : 'ов'}`;
       b.addEventListener('click', () => this.setMult(m));
       this.stepButtons.set(m, b);
       steps.append(b);

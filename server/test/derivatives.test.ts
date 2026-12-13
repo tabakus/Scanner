@@ -7,7 +7,7 @@ function fake(fail: string[] = []) {
     calls.push(path);
     if (fail.some((f) => path.includes(f))) throw new Error('400');
     if (path.includes('openInterestHist')) return Array.from({ length: 25 }, (_, i) => ({ sumOpenInterestValue: String(1000 + i * 10) }));
-    if (path.includes('premiumIndex')) return { lastFundingRate: '0.0001' };
+    if (path.includes('premiumIndex')) return { lastFundingRate: '0.0001', nextFundingTime: 1797206400000 };
     if (path.includes('globalLongShortAccountRatio')) return [{ longShortRatio: '1.8' }];
     throw new Error(path);
   };
@@ -16,12 +16,12 @@ function fake(fail: string[] = []) {
 
 test('collects open interest, its 24 h change, funding and the long/short ratio', async () => {
   const src = new DerivativesSource(fake().json);
-  expect(await src.get('BTCUSDT')).toEqual({ oi: 1240, oiChange24h: 0.24, funding: 0.0001, lsAccounts: 1.8 });
+  expect(await src.get('BTCUSDT')).toEqual({ oi: 1240, oiChange24h: 0.24, funding: 0.0001, nextFunding: 1797206400000, lsAccounts: 1.8 });
 });
 
 test('a failing source leaves only its own field empty', async () => {
   const src = new DerivativesSource(fake(['openInterestHist']).json);
-  expect(await src.get('NEWUSDT')).toEqual({ oi: null, oiChange24h: null, funding: 0.0001, lsAccounts: 1.8 });
+  expect(await src.get('NEWUSDT')).toEqual({ oi: null, oiChange24h: null, funding: 0.0001, nextFunding: 1797206400000, lsAccounts: 1.8 });
 });
 
 test('a repeat within 60 s does not go to Binance again', async () => {

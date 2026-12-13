@@ -41,7 +41,7 @@ export function money(usd: number): string {
 }
 
 /**
- * «ЛИК» button: our own estimate of where liquidations wait (from open interest, like public heatmaps),
+ * «ЛИКВ» button: our own estimate of where liquidations wait (from open interest, like public heatmaps),
  * drawn behind the candles. A background hint, not a direction: on 2023–2026 history the price leaned toward the
  * heavier side by only +0.06% a day, less than a trade's fees.
  */
@@ -65,7 +65,7 @@ export class LiqLayer {
     series.attachPrimitive(this.primitive);
     this.toggleButton = document.createElement('button');
     this.toggleButton.type = 'button';
-    this.toggleButton.textContent = 'ЛИК';
+    this.toggleButton.textContent = 'ЛИКВ';
     this.toggleButton.title =
       'Карта ликвидаций (своя оценка по открытому интересу за 30 дней): выше цены — ликвидации шортов, ниже — лонгов. Фон-подсказка, не прогноз.';
     this.toggleButton.addEventListener('click', () => this.setEnabled(!this.enabled));

@@ -58,6 +58,20 @@ html, body {
 
 #header .error { color: var(--bad); }
 
+#header .funding {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: #1e2329;
+  font-variant-numeric: tabular-nums;
+}
+#header .funding-label { color: var(--muted); }
+#header .funding-rate { font-size: 15px; color: var(--text); }
+#header .funding-clock { color: var(--text); padding-left: 8px; border-left: 1px solid var(--border); }
+#header .funding[data-level='high'] { border-color: var(--bad); }
+#header .funding[data-level='high'] .funding-rate { color: var(--bad); }
+#header .funding[data-level='negative'] .funding-rate { color: var(--ok); }
+#header .funding[data-level='negative-high'] { border-color: var(--ok); }
+#header .funding[data-level='negative-high'] .funding-rate { color: var(--ok); }
+#header .funding:not([hidden]) + .status { margin-left: 0; }
 #header .status { margin-left: auto; color: var(--muted); }
 #header .status::before {
   content: '';
@@ -280,7 +294,7 @@ html, body {
 }
 .book-panel[hidden] { display: none; }
 .book-head { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
-.book-steps { display: flex; gap: 2px; flex: 1; min-width: 0; }
+.book-steps { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
 .book-head button {
   min-width: 26px; height: 24px; padding: 0 4px; background: transparent; color: var(--muted);
   border: 0; border-radius: 4px; cursor: pointer; font: inherit;

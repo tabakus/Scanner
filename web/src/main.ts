@@ -13,6 +13,7 @@ import { BookPanel } from './book/BookPanel.ts';
 import { DensityLayer } from './book/densityLayer.ts';
 import { Watchlist } from './ui/watchlist.ts';
 import { Header } from './ui/header.ts';
+import { FundingBadge } from './ui/funding.ts';
 import { GridView } from './grid/GridView.ts';
 import { ScreenerPanel } from './ui/screener.ts';
 import { ServerSocket } from './ws.ts';
@@ -59,7 +60,7 @@ const timer = new CandleTimer(view.chart, view.candles, document.getElementById(
 const cap = new CapLayer(view.chart, view.candles, side);
 // NEXUS v2: grid / capitulation / waves, switched by the NX2 button.
 const nx2 = new Nexus2Layer(view.chart, view.candles);
-// Liquidation map as a background, switched by the ЛИК button.
+// Liquidation map as a background, switched by the ЛИКВ button.
 const liq = new LiqLayer(view.chart, view.candles);
 {
   const sep = document.createElement('span');
@@ -95,6 +96,7 @@ const controller = new ChartController({
 });
 
 const headerEl = document.getElementById('header')!;
+const funding = new FundingBadge();
 /** The chart last asked for, so quick successive clicks build on each other rather than on what loaded. */
 const target = () => controller.requested ?? state;
 const header = new Header(headerEl, {
@@ -162,6 +164,7 @@ function showGrid(): void {
   document.body.classList.remove('show-list');
   grid.show();
   syncBook();
+  funding.setSymbol(null);
 }
 
 function showChart(symbol: string, tf: Timeframe): void {
@@ -189,11 +192,13 @@ listToggle.addEventListener('click', () => document.body.classList.toggle('show-
 headerEl.prepend(listToggle);
 headerEl.querySelector('.tfs')!.after(sessions.toggleButton);
 sessions.toggleButton.after(book.toggleButton);
+headerEl.querySelector('.status')!.before(funding.el);
 
 async function open(symbol: string, tf: Timeframe): Promise<void> {
   header.show(symbol, tf);
   screener.setActive(symbol);
   header.setError('');
+  funding.setSymbol(symbol);
   const opening = controller.openChart(symbol, tf);
   syncBook();
   try {

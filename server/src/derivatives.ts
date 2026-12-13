@@ -24,7 +24,7 @@ export class DerivativesSource {
     const orNull = <T>(p: Promise<unknown>): Promise<T | null> => p.then((x) => x as T, () => null);
     const [oiHist, premium, ls] = await Promise.all([
       orNull<{ sumOpenInterestValue: string }[]>(this.json(`/futures/data/openInterestHist?symbol=${symbol}&period=1h&limit=25`)),
-      orNull<{ lastFundingRate: string }>(this.json(`/fapi/v1/premiumIndex?symbol=${symbol}`)),
+      orNull<{ lastFundingRate: string; nextFundingTime: number }>(this.json(`/fapi/v1/premiumIndex?symbol=${symbol}`)),
       orNull<{ longShortRatio: string }[]>(this.json(`/futures/data/globalLongShortAccountRatio?symbol=${symbol}&period=1h&limit=1`)),
     ]);
     const num = (x: string | undefined) => (x === undefined || !Number.isFinite(Number(x)) ? null : Number(x));
@@ -34,6 +34,7 @@ export class DerivativesSource {
       oi,
       oiChange24h: oi !== null && first ? (oi - first) / first : null,
       funding: num(premium?.lastFundingRate),
+      nextFunding: premium?.nextFundingTime ? Number(premium.nextFundingTime) : null,
       lsAccounts: num(ls?.[0]?.longShortRatio),
     };
   }
