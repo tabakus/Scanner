@@ -114,7 +114,12 @@ export class TrendBadge {
   /** The level lines at the chart's own candle times, each candle taking the levels of its UTC day. */
   private draw(): void {
     for (const s of this.series) s.applyOptions({ visible: this.linesOn });
-    if (!this.linesOn) return;
+    if (!this.linesOn) {
+      // A hidden series still puts its times on the shared time scale: stale times of another timeframe
+      // (1m points under a 1h chart) would open empty slots between the candles.
+      for (const s of this.series) s.setData([]);
+      return;
+    }
     LINES.forEach((l, i) => {
       const data: (LineData | WhitespaceData)[] = this.candles.map((c) => {
         const time = toChartTime(c.time);
