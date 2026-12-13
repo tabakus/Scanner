@@ -28,6 +28,22 @@ function fmtDate(t: number): string {
   return `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/**
+ * Points of one channel line: one per chart candle, each taking the levels of its UTC day. Switched off it is empty:
+ * a hidden series still adds its times to the shared time scale, so times left from another timeframe would push the
+ * candles apart (one 1h candle stretched over a scale of 1m points).
+ */
+export function trendLineData(
+  candles: readonly Candle[], channels: ReadonlyMap<number, DayChannels>, key: (typeof LINES)[number]['key'], on: boolean,
+): (LineData | WhitespaceData)[] {
+  if (!on) return [];
+  return candles.map((c) => {
+    const time = toChartTime(c.time);
+    const v = channels.get(Math.floor(c.time / DAY) * DAY)?.[key];
+    return v === null || v === undefined ? { time } : { time, value: v };
+  });
+}
+
 function el(tag: string, cls: string, text = ''): HTMLElement {
   const e = document.createElement(tag);
   e.className = cls;
@@ -111,22 +127,11 @@ export class TrendBadge {
     this.toggleButton.setAttribute('aria-pressed', String(this.linesOn));
   }
 
-  /** The level lines at the chart's own candle times, each candle taking the levels of its UTC day. */
+  /** The level lines at the chart's own candle times; switched off they are emptied, not only hidden. */
   private draw(): void {
-    for (const s of this.series) s.applyOptions({ visible: this.linesOn });
-    if (!this.linesOn) {
-      // A hidden series still puts its times on the shared time scale: stale times of another timeframe
-      // (1m points under a 1h chart) would open empty slots between the candles.
-      for (const s of this.series) s.setData([]);
-      return;
-    }
     LINES.forEach((l, i) => {
-      const data: (LineData | WhitespaceData)[] = this.candles.map((c) => {
-        const time = toChartTime(c.time);
-        const v = this.channels.get(Math.floor(c.time / DAY) * DAY)?.[l.key];
-        return v === null || v === undefined ? { time } : { time, value: v };
-      });
-      this.series[i].setData(data);
+      this.series[i].applyOptions({ visible: this.linesOn });
+      this.series[i].setData(trendLineData(this.candles, this.channels, l.key, this.linesOn));
     });
   }
 
