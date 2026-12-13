@@ -51,6 +51,9 @@ export class ChartView {
     // Cheap coins (0.0037) need more than the default 2 decimals, or every scale label reads 0.00.
     const precision = pricePrecision(candles);
     this.candles.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } });
+    // Dragging the price scale turns auto-scaling off and pins the previous coin's prices; a new chart
+    // must fit its own candles, or they open off-screen.
+    this.candles.priceScale().applyOptions({ autoScale: true });
     this.candles.setData(candles.map(toCandle));
     this.volume.setData(candles.map(toVolume));
     this.lastTime = candles.at(-1)?.time ?? 0;
